@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 import secrets
+import time
 import re
 import unicodedata
 import uuid
@@ -3452,11 +3453,15 @@ def listar_prospeccoes_capturados(
     avaliados=None,
     oportunidade=False,
     busca_campo="",
+    diagnostico=None,
 ):
     if presenca not in {"presentes", "ausentes", "todos"}:
         raise ValueError("Filtro de presença inválido")
+    inicio = time.perf_counter()
     _garantir_tabela_ai_analise()
+    apos_schema = time.perf_counter()
     conn, cur = conectar()
+    apos_conexao = time.perf_counter()
     if somente_revisao:
         fonte_base = """
             FROM vw_prospeccoes_contexto p
@@ -3748,11 +3753,13 @@ def listar_prospeccoes_capturados(
         FROM contagem LEFT JOIN detalhes ON TRUE
         ORDER BY detalhes.posicao
     """
+    antes_sql = time.perf_counter()
     try:
         cur.execute(query, params + [limit, offset])
         linhas = cur.fetchall()
     finally:
         conn.close()
+    apos_sql = time.perf_counter()
     total = linhas[0]["total"]
     ocultos = linhas[0]["avaliados_ocultos"]
     rows = [row for row in linhas if row["numero_bem"] is not None]
@@ -3835,6 +3842,13 @@ def listar_prospeccoes_capturados(
             "lucro_esperado_valor": calculos_analise["lucro_esperado_valor"] if calculos_analise else None,
             "capital_investido_estimado": calculos_analise["capital_investido_estimado"] if calculos_analise else None,
         })
+    if diagnostico is not None:
+        diagnostico.update(
+            schema_ms=round((apos_schema - inicio) * 1000, 1),
+            conexao_ms=round((apos_conexao - apos_schema) * 1000, 1),
+            consulta_ms=round((apos_sql - antes_sql) * 1000, 1),
+            montagem_ms=round((time.perf_counter() - apos_sql) * 1000, 1),
+        )
     return {"total": total, "avaliados_ocultos": ocultos, "data": result}
 
 

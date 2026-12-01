@@ -442,6 +442,7 @@ export default function Prospeccoes() {
   const [loadingCap, setLoadingCap] = useState(true);
   const [primeiraListaCarregada, setPrimeiraListaCarregada] = useState(false);
   const primeiraRequisicaoLista = useRef(true);
+  const medicaoLista = useRef(null);
   const carregarApoioProspec = primeiraListaCarregada || mobileAccess;
   const [erroSel, setErroSel] = useState("");
   const [erroCap, setErroCap] = useState("");
@@ -567,6 +568,8 @@ export default function Prospeccoes() {
     setErroCap("");
     const carregarCapturados = async () => {
       primeiraRequisicaoLista.current = false;
+      const diagnostico = new URLSearchParams(window.location.search).get("diagnostico") === "1";
+      const inicio = diagnostico ? performance.now() : null;
       try {
         const resp = await fetchCapturados({
           page,
@@ -590,8 +593,12 @@ export default function Prospeccoes() {
           avaliados: mobileAccess ? undefined : query.avaliados,
           oportunidade: !mobileAccess,
           signal: controller.signal,
+          ...(diagnostico ? { diagnostico } : {}),
         });
         if (!active) return;
+        if (diagnostico && resp.diagnostico) {
+          medicaoLista.current = { inicio, mapeamentoFim: performance.now(), ...resp.diagnostico };
+        }
         setCapturados(resp.data || []);
         setCapturadosTotal(resp.total || 0);
         setAvaliadosOcultos(resp.avaliadosOcultos || 0);
@@ -621,6 +628,34 @@ export default function Prospeccoes() {
       window.clearTimeout(timer);
     };
   }, [setPage, page, pageSize, filtroFonteCap, filtroUfCap, filtroCidadesCap, filtroModalidadeCap, filtroFinanciaCap, sortBy, sortDir, scoreMinCap, roiMinCap, somenteComAvaliacaoCap, presencaCap, somenteRevisaoCap, mobileAccess, query.busca, query.busca_campo, query.lance_min, query.lance_max, query.avaliados]);
+
+  useEffect(() => {
+    if (loadingCap || !medicaoLista.current) return;
+    const { inicio, respostaMs, mapeamentoFim, ...servidor } = medicaoLista.current;
+    medicaoLista.current = null;
+    let segundoFrame;
+    const primeiroFrame = window.requestAnimationFrame(() => {
+      segundoFrame = window.requestAnimationFrame(() => {
+        const fim = performance.now();
+        const recurso = performance.getEntriesByType("resource").findLast(({ name }) =>
+          name.includes("/prospeccoes/capturados?") && name.includes("diagnostico=1"));
+        console.info("FUNIL-05", JSON.stringify({
+          inicioMs: Math.round(inicio),
+          httpMs: recurso ? Math.round(recurso.duration) : null,
+          apiAteJsonMs: Math.round(respostaMs - inicio),
+          mapeamentoMs: Math.round(mapeamentoFim - respostaMs),
+          renderMs: Math.round(fim - mapeamentoFim),
+          totalMs: Math.round(fim),
+          cards: capturados.length,
+          ...servidor,
+        }));
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(primeiroFrame);
+      window.cancelAnimationFrame(segundoFrame);
+    };
+  }, [capturados, loadingCap]);
 
   useEffect(() => {
     if (!carregarApoioProspec) return;

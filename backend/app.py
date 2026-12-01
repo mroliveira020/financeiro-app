@@ -340,6 +340,7 @@ def get_prospeccoes_capturados():
     page_size = max(1, min(page_size, 200))
     offset = (page - 1) * page_size
 
+    diagnostico = {} if request.args.get("diagnostico") == "1" else None
     result = listar_prospeccoes_capturados(
         limit=page_size,
         offset=offset,
@@ -362,13 +363,17 @@ def get_prospeccoes_capturados():
         lance_max=lance_max,
         avaliados=avaliados,
         oportunidade=oportunidade,
+        diagnostico=diagnostico,
     )
+    if diagnostico is not None:
+        diagnostico["flask_ms"] = round((time.perf_counter() - g._start_time) * 1000, 1)
     return jsonify({
         "data": result["data"],
         "total": result["total"],
         "avaliados_ocultos": result.get("avaliados_ocultos", 0),
         "page": page,
         "page_size": page_size,
+        **({"diagnostico": diagnostico} if diagnostico is not None else {}),
     })
 
 

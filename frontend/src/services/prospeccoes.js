@@ -99,6 +99,7 @@ export async function fetchCapturados({
   oportunidade,
   buscaCampo,
   signal,
+  diagnostico,
 } = {}) {
   const { data } = await api.get("/prospeccoes/capturados", {
     params: {
@@ -123,10 +124,12 @@ export async function fetchCapturados({
       lance_max: lanceMax,
       avaliados,
       oportunidade: oportunidade ? "1" : undefined,
+      ...(diagnostico ? { diagnostico: "1" } : {}),
     },
     paramsSerializer: { serialize: serializeParams },
     signal,
   });
+  const respostaMs = diagnostico ? performance.now() : null;
   const rows = data?.data || [];
   const total = data?.total ?? rows.length;
   const currentPage = data?.page ?? page;
@@ -178,7 +181,9 @@ export async function fetchCapturados({
       avaliacaoAutomatica: row.avaliacao || null,
     };
   });
-  return { data: formatted, total, page: currentPage, pageSize: currentPageSize, avaliadosOcultos: data?.avaliados_ocultos ?? 0 };
+  return { data: formatted, total, page: currentPage, pageSize: currentPageSize, avaliadosOcultos: data?.avaliados_ocultos ?? 0,
+    ...(diagnostico ? { diagnostico: { ...data?.diagnostico, respostaMs } } : {}),
+  };
 }
 
 export async function fetchSelecionados({ status, uf, userId, incluirInativos } = {}) {
