@@ -383,6 +383,9 @@ def get_prospeccoes_capturados():
         diagnostico["backend_commit"] = os.getenv("RENDER_GIT_COMMIT", "")[:7]
         diagnostico["preparo_worker_ms"] = app.config.get("PROSPECCAO_PREPARO_MS")
         diagnostico["pool_minimo"] = minimo_pool_ativo()
+        inicio_worker = app.config.get("PROSPECCAO_INICIO_WORKER")
+        if inicio_worker is not None:
+            diagnostico["idade_worker_ms"] = round((time.perf_counter() - inicio_worker) * 1000)
     response = jsonify({
         "data": result["data"],
         "total": result["total"],

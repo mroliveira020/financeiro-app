@@ -1,18 +1,27 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Routes, Route, useLocation } from "react-router-dom";
-import Home from "./pages/Home";
-import FinanceiroWorkspace from "./pages/FinanceiroWorkspace";
 import { useCompactLayout } from "./hooks/useCompactLayout";
-import Dashboard from "./pages/Dashboard";
 import AppLayout from "./components/layout/AppLayout";
 import Login from "./pages/Login";
 import RequireAuth from "./components/auth/RequireAuth";
 import { AuthProvider } from "./context/AuthContext";
 import Prospeccoes from "./pages/Prospeccoes";
 import { useAuth } from "./context/AuthContext";
-import Usuarios from "./pages/Usuarios";
-import PrimeiroAcesso from "./pages/PrimeiroAcesso";
-import Tarefas from "./pages/Tarefas";
+
+const Home = lazy(() => import("./pages/Home"));
+const FinanceiroWorkspace = lazy(() => import("./pages/FinanceiroWorkspace"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Usuarios = lazy(() => import("./pages/Usuarios"));
+const PrimeiroAcesso = lazy(() => import("./pages/PrimeiroAcesso"));
+const Tarefas = lazy(() => import("./pages/Tarefas"));
+
+function RotaSobDemanda({ children }) {
+  return (
+    <Suspense fallback={<p className="p-3" role="status">Carregando página…</p>}>
+      {children}
+    </Suspense>
+  );
+}
 
 const MOBILE_BREAKPOINT = 900;
 const APP_TITLE_BASE = "Investimentos Imobiliários";
@@ -76,17 +85,17 @@ function App() {
       <RouteDocumentMetadata />
       <Routes>
         <Route path="/login" element={<Login />} />
-        <Route path="/primeiro-acesso" element={<PrimeiroAcesso />} />
+        <Route path="/primeiro-acesso" element={<RotaSobDemanda><PrimeiroAcesso /></RotaSobDemanda>} />
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
-            <Route element={<FinanceiroEntry />}>
+            <Route element={<RotaSobDemanda><FinanceiroEntry /></RotaSobDemanda>}>
               <Route path="/" element={<></>} />
               <Route path="/financeiro" element={<></>} />
               <Route path="/dashboard/:id" element={<></>} />
             </Route>
             <Route path="/prospeccoes" element={<Prospeccoes />} />
-            <Route path="/tarefas" element={<Tarefas />} />
-            <Route path="/usuarios" element={<UsuariosEntry />} />
+            <Route path="/tarefas" element={<RotaSobDemanda><Tarefas /></RotaSobDemanda>} />
+            <Route path="/usuarios" element={<RotaSobDemanda><UsuariosEntry /></RotaSobDemanda>} />
           </Route>
         </Route>
       </Routes>
