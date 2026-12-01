@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from flask import g
 from psycopg2 import OperationalError
 from app import app
+from db_connection import limites_pool
 from models import listar_prospeccoes_capturados, _normalizar_busca_prospeccao, listar_sugestoes_prospeccao
 
 
@@ -19,6 +20,11 @@ class ProspeccoesDesktopTestCase(unittest.TestCase):
         auth = patch('security._ensure_user_loaded', side_effect=usuario)
         auth.start()
         self.addCleanup(auth.stop)
+
+    @patch.dict("os.environ", {"DB_POOL_MIN": "1", "DB_POOL_MAX": "1"})
+    def test_pool_do_portal_reserva_uma_conexao_por_thread(self):
+        self.assertEqual(limites_pool(True), (2, 2))
+        self.assertEqual(limites_pool(False), (1, 1))
 
     def test_rota_encaminha_filtros_sem_alterar_registros(self):
         with patch('app.listar_prospeccoes_capturados', return_value={'data': [], 'total': 0}) as listar:

@@ -71,6 +71,7 @@ from config import (
 )
 from security import requires_auth, requires_editor_token, requires_prospeccao_write, get_current_user
 from ratelimit import limiter
+from db_connection import minimo_pool_ativo
 from werkzeug.middleware.proxy_fix import ProxyFix
 import gzip
 import time, json
@@ -381,6 +382,7 @@ def get_prospeccoes_capturados():
         diagnostico["wsgi_multithread"] = bool(request.environ.get("wsgi.multithread"))
         diagnostico["backend_commit"] = os.getenv("RENDER_GIT_COMMIT", "")[:7]
         diagnostico["preparo_worker_ms"] = app.config.get("PROSPECCAO_PREPARO_MS")
+        diagnostico["pool_minimo"] = minimo_pool_ativo()
     response = jsonify({
         "data": result["data"],
         "total": result["total"],

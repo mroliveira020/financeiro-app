@@ -33,6 +33,17 @@ class ConnectionWrapper:
             self._conn = None
 
 
+def limites_pool(portal_producao):
+    piso = 2 if portal_producao else 1
+    minimo = max(piso, int(os.getenv("DB_POOL_MIN", str(piso))))
+    maximo = max(minimo, int(os.getenv("DB_POOL_MAX", "5")))
+    return minimo, maximo
+
+
+def minimo_pool_ativo():
+    return _POOL.minconn if _POOL is not None else None
+
+
 def _init_pool():
     global _POOL
     if _POOL is not None:
@@ -44,10 +55,7 @@ def _init_pool():
                 os.getenv("APP_ENV") == "production"
                 and os.getenv("ENABLE_SQL_ENDPOINT", "").lower() == "false"
             )
-            min_conn = int(os.getenv("DB_POOL_MIN", "2" if portal_producao else "1"))
-            max_conn = int(os.getenv("DB_POOL_MAX", "5"))
-            if max_conn < min_conn:
-                max_conn = min_conn
+            min_conn, max_conn = limites_pool(portal_producao)
 
             conn_params = {
                 "host": os.getenv("DB_HOST"),
