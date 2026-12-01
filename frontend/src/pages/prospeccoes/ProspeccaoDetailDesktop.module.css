@@ -16,7 +16,7 @@
   cursor: default;
   opacity: 0.55;
 }
-.workspace :is(button, a, summary, textarea):focus-visible {
+.workspace :is(button, a, summary, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--detail-blue);
   outline-offset: 3px;
 }

@@ -34,7 +34,7 @@ function reportSections(text) {
   let fenced = false;
   for (const line of `${text || ""}`.split("\n")) {
     if (/^\s*```/.test(line)) fenced = !fenced;
-    const heading = !fenced && line.match(/^#{1,3}\s+(.+?)\s*#*\s*$/);
+    const heading = !fenced && line.match(/^ {0,3}#{1,2}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/);
     if (heading) {
       if (current.explicitHeading || current.lines.join("\n").trim())
         sections.push(current);
@@ -469,7 +469,7 @@ export default function ProspeccaoDetailDesktop({
                         title={section.title}
                         open={index === 0}
                       >
-                        <TextoEstruturado texto={section.lines.join("\n")} />
+                        <TextoEstruturado texto={section.lines.join("\n")} headingLevel={3} />
                       </ReportSection>
                     ))
                   ) : (

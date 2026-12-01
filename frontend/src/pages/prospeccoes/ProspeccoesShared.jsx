@@ -152,7 +152,9 @@ const isMarkdownTableBlock = (linhas) => {
   if (!Array.isArray(linhas) || linhas.length < 2) return false;
   const [header, separator] = linhas;
   if (!header.includes("|")) return false;
-  return /^\|?[\s:-|]+\|?$/.test(separator);
+  const colunas = parseMarkdownTableRow(separator);
+  return colunas.length === parseMarkdownTableRow(header).length
+    && colunas.every((coluna) => /^:?-+:?$/.test(coluna));
 };
 
 const parseMarkdownTableRow = (linha) => linha
@@ -162,23 +164,49 @@ const parseMarkdownTableRow = (linha) => linha
   .split("|")
   .map((coluna) => coluna.trim());
 
-export function TextoEstruturado({ texto, className = "" }) {
+function separarBlocosMarkdown(texto) {
+  const linhas = texto.split(/\r?\n/).map((linha) => linha.trim());
+  const blocos = [];
+  const tipoLista = (linha) => {
+    if (/^[-*+]\s+/.test(linha)) return "bullet";
+    if (/^\d+[.)]\s+/.test(linha)) return "numerada";
+    return null;
+  };
+
+  for (let i = 0; i < linhas.length;) {
+    const linha = linhas[i++];
+    if (!linha) continue;
+    const bloco = [linha];
+    if (isMarkdownTableBlock([linha, linhas[i] || ""])) {
+      bloco.push(linhas[i++]);
+      while (linhas[i]?.includes("|") && !/^#{1,6}\s/.test(linhas[i]) && !tipoLista(linhas[i])) {
+        bloco.push(linhas[i++]);
+      }
+    } else if (tipoLista(linha)) {
+      while (linhas[i] && tipoLista(linhas[i]) === tipoLista(linha)) {
+        bloco.push(linhas[i++]);
+      }
+    }
+    blocos.push(bloco);
+  }
+  return blocos;
+}
+
+export function TextoEstruturado({ texto, className = "", headingLevel = 5 }) {
   const bruto = `${texto || ""}`.trim();
   if (!bruto) return null;
 
-  const blocos = bruto.split(/\n\s*\n/).map((bloco) => bloco.trim()).filter(Boolean);
+  const blocos = separarBlocosMarkdown(bruto);
+  const Heading = `h${headingLevel}`;
 
   return (
     <div className={`prospects-rich-text ${className}`.trim()}>
-      {blocos.map((bloco, blocoIndex) => {
-        const linhas = bloco.split("\n").map((linha) => linha.trim()).filter(Boolean);
-        if (!linhas.length) return null;
-
-        const todosBullet = linhas.every((linha) => /^[-*]\s+/.test(linha));
+      {blocos.map((linhas, blocoIndex) => {
+        const todosBullet = linhas.every((linha) => /^[-*+]\s+/.test(linha));
         if (todosBullet) {
           return (
             <ul key={`b-${blocoIndex}`}>
-              {linhas.map((linha, linhaIndex) => <li key={`l-${blocoIndex}-${linhaIndex}`}>{renderTextoInline(linha.replace(/^[-*]\s+/, ""))}</li>)}
+              {linhas.map((linha, linhaIndex) => <li key={`l-${blocoIndex}-${linhaIndex}`}>{renderTextoInline(linha.replace(/^[-*+]\s+/, ""))}</li>)}
             </ul>
           );
         }
@@ -192,8 +220,8 @@ export function TextoEstruturado({ texto, className = "" }) {
           );
         }
 
-        if (linhas.length === 1 && /^#{1,3}\s+/.test(linhas[0])) {
-          return <h5 key={`h-${blocoIndex}`}>{renderTextoInline(linhas[0].replace(/^#{1,3}\s+/, ""))}</h5>;
+        if (/^#{1,6}\s+/.test(linhas[0])) {
+          return <Heading key={`h-${blocoIndex}`}>{renderTextoInline(linhas[0].replace(/^#{1,6}\s+/, "").replace(/\s+#+$/, ""))}</Heading>;
         }
 
         if (isMarkdownTableBlock(linhas)) {
@@ -204,12 +232,12 @@ export function TextoEstruturado({ texto, className = "" }) {
             .filter((row) => row.some(Boolean));
 
           return (
-            <div key={`t-${blocoIndex}`} className="prospects-rich-text__table-wrap">
+            <div key={`t-${blocoIndex}`} className="prospects-rich-text__table-wrap" role="region" aria-label="Tabela da análise" tabIndex={0}>
               <table className="prospects-rich-text__table">
                 <thead>
                   <tr>
                     {headers.map((cell, index) => (
-                      <th key={`th-${blocoIndex}-${index}`}>{renderTextoInline(cell || "—")}</th>
+                      <th key={`th-${blocoIndex}-${index}`} scope="col">{renderTextoInline(cell || "—")}</th>
                     ))}
                   </tr>
                 </thead>
@@ -229,16 +257,7 @@ export function TextoEstruturado({ texto, className = "" }) {
           );
         }
 
-        return (
-          <div key={`p-${blocoIndex}`} className="prospects-rich-text__block">
-            {linhas.map((linha, linhaIndex) => {
-              if (/^#{1,3}\s+/.test(linha)) {
-                return <h5 key={`h-${blocoIndex}-${linhaIndex}`}>{renderTextoInline(linha.replace(/^#{1,3}\s+/, ""))}</h5>;
-              }
-              return <p key={`p-${blocoIndex}-${linhaIndex}`}>{renderTextoInline(linha)}</p>;
-            })}
-          </div>
-        );
+        return <p key={`p-${blocoIndex}`}>{renderTextoInline(linhas[0])}</p>;
       })}
     </div>
   );

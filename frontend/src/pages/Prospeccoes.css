@@ -2249,12 +2249,7 @@
   min-width: 0;
 }
 
-.prospects-rich-text__block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
+.prospects-rich-text h3,
 .prospects-rich-text h5 {
   margin: 0;
   font-size: 13px;

@@ -164,6 +164,35 @@ describe("Ficha desktop do imóvel", () => {
     expect(props.onSolicitarMatricula).not.toHaveBeenCalled();
   });
 
+  it("renderiza tabela, subtítulo, negrito, lista e link na mesma seção publicada", () => {
+    render(<AvaliacaoDetalhadaModal {...fixture({
+      tab: "ia",
+      aiAnalise: {
+        analise_texto: [
+          "## Contas",
+          "### Cenário base",
+          "Resultado: **PASSA**",
+          "| Indicador | Valor |",
+          "| :--- | ---: |",
+          "| Venda | R$ 180.000 |",
+          "- [Fonte](https://example.com/fonte)",
+          "## Riscos",
+          "Verificar ocupação.",
+        ].join("\n"),
+      },
+    })} />);
+    const section = screen.getByText("Contas").closest("details");
+    const content = within(section);
+    expect(content.getByRole("heading", { level: 3, name: "Cenário base" })).toBeVisible();
+    expect(content.getByText("PASSA").tagName).toBe("STRONG");
+    const scrollArea = content.getByRole("region", { name: "Tabela da análise" });
+    expect(scrollArea).toHaveAttribute("tabindex", "0");
+    expect(within(scrollArea).getByRole("columnheader", { name: "Indicador" })).toBeVisible();
+    expect(within(scrollArea).getByRole("cell", { name: "R$ 180.000" })).toBeVisible();
+    expect(within(content.getByRole("list")).getByRole("link", { name: "Fonte" }))
+      .toHaveAttribute("href", "https://example.com/fonte");
+  });
+
   it("oferece comunicação, preserva mensagens e esconde o comando interno de inicialização", () => {
     const props = fixture({
       tab: "comunicacao",
