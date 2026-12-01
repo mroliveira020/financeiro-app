@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from psycopg2.errors import UniqueViolation
 from db_connection import conectar
 from config import PROSPECCAO_AVALIACAO_VALIDADE_DIAS
+from premissas_funil import interpretar_premissas
 import json
 from werkzeug.security import generate_password_hash
 
@@ -4112,8 +4113,11 @@ def calcular_analise_prospeccao(dados):
     manutencao_condominio_mensal = _round_money(dados.get("manutencao_condominio_mensal"))
     manutencao_iptu_mensal = _round_money(dados.get("manutencao_iptu_mensal"))
 
+    itbi_base_calculo = _coerce_nullable_money(dados.get("itbi_base_calculo"))
+    outros_custos = dados.get("outros_custos") or []
+    outros_custos_total = sum(_round_money(item["valor"]) for item in outros_custos)
     itbi_percentual, itbi_valor = _resolver_percentual_valor(
-        valor_base_operacao,
+        valor_base_operacao if itbi_base_calculo is None else itbi_base_calculo,
         dados.get("itbi_percentual"),
         dados.get("itbi_valor"),
     )
@@ -4131,7 +4135,7 @@ def calcular_analise_prospeccao(dados):
     )
 
     despesas_unicas = _round_money(
-        reforma + condominio_atraso + iptu_atraso + desocupacao + documentacao + itbi_valor
+        reforma + condominio_atraso + iptu_atraso + desocupacao + documentacao + itbi_valor + outros_custos_total
     )
     despesa_mensal_operacional = _round_money(
         manutencao_agua_mensal +
@@ -4198,6 +4202,8 @@ def calcular_analise_prospeccao(dados):
         "desocupacao": desocupacao,
         "itbi_percentual": itbi_percentual,
         "itbi_valor": itbi_valor,
+        "itbi_base_calculo": itbi_base_calculo,
+        "outros_custos": outros_custos,
         "documentacao": documentacao,
         "manutencao_agua_mensal": manutencao_agua_mensal,
         "manutencao_luz_mensal": manutencao_luz_mensal,
@@ -4849,6 +4855,106 @@ def obter_job_ai_prospeccao(job_id, numero_bem=None):
         conn.close()
 
 
+def _ultima_sugestao_premissas(cur, numero_bem):
+    cur.execute(
+        """
+        SELECT id, revisao, schema_versao, avaliacao_publicada_em, origem, payload
+        FROM imoveis_ai_premissas
+        WHERE numero_bem = %s
+        ORDER BY revisao DESC
+        LIMIT 1
+        """,
+        (numero_bem,),
+    )
+    return cur.fetchone()
+
+
+def _anexar_sugestao_premissas(cur, numero_bem, row, resultado):
+    sugestao = _ultima_sugestao_premissas(cur, numero_bem)
+    if not sugestao:
+        return
+    meta = resultado["meta"]
+    meta["avaliacao_ia_atualizada_em"] = sugestao["avaliacao_publicada_em"].isoformat()
+    try:
+        cenario, campos, avisos = interpretar_premissas(sugestao)
+    except ValueError as erro:
+        meta["erro_premissas_ia"] = str(erro)
+        return
+    meta["sugestao_premissas"] = {
+        "id": str(sugestao["id"]),
+        "revisao": sugestao["revisao"],
+        "publicada_em": meta["avaliacao_ia_atualizada_em"],
+        "origem": sugestao["origem"],
+        "adotada": row["premissas_ai_id"] == sugestao["id"],
+        "cenario": cenario,
+        "campos": campos,
+        "avisos": avisos,
+    }
+
+
+def _bloquear_premissas_manuais(cur, numero_bem):
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"premissas:{numero_bem}",))
+    cur.execute(
+        "SELECT * FROM imoveis_selecionados_analise WHERE numero_bem = %s FOR UPDATE",
+        (numero_bem,),
+    )
+    return cur.fetchone() or {}
+
+
+def adotar_premissas_prospeccao(numero_bem, pedido, obter_analise, usuario_id, usuario_nome):
+    if not isinstance(pedido, dict) or not pedido.get("id") or "versao_manual" not in pedido:
+        raise ValueError("Informe a revisão da avaliação e a versão das premissas conferidas.")
+    atual = obter_analise(numero_bem)
+    if atual is None:
+        return None
+    if atual["meta"]["updated_at"] != pedido["versao_manual"]:
+        raise RuntimeError("As premissas mudaram. Reabra a ficha para conferir os novos valores.")
+    conn, cur = conectar()
+    try:
+        anterior = _bloquear_premissas_manuais(cur, numero_bem)
+        versao = anterior.get("updated_at")
+        if pedido["versao_manual"] != (versao.isoformat() if versao else None):
+            raise RuntimeError("As premissas mudaram. Reabra a ficha para conferir os novos valores.")
+        sugestao = _ultima_sugestao_premissas(cur, numero_bem)
+        if not sugestao or pedido["id"] != str(sugestao["id"]):
+            raise RuntimeError("A revisão da avaliação mudou. Reabra a ficha para conferir os novos valores.")
+        if anterior.get("premissas_ai_id") == sugestao["id"]:
+            raise RuntimeError("Esta revisão já foi adotada.")
+        _, sugeridos, _ = interpretar_premissas(sugestao)
+        alteracoes = {campo: valor for campo, valor in sugeridos.items() if valor is not None}
+        if not alteracoes:
+            raise ValueError("A avaliação não publicou valores para adotar.")
+        dados = {**atual["inputs"], **alteracoes}
+        for percentual, valor in (
+            ("itbi_percentual", "itbi_valor"),
+            ("comissao_leiloeiro_percentual", "comissao_leiloeiro_valor"),
+            ("comissao_corretor_percentual", "comissao_corretor_valor"),
+            ("ganho_capital_percentual", "ganho_capital_valor"),
+        ):
+            if percentual in alteracoes or (
+                percentual == "itbi_percentual" and "itbi_base_calculo" in alteracoes
+            ):
+                dados[valor] = None
+        cur.execute(
+            """
+            INSERT INTO imoveis_analise_historico_premissas (
+                numero_bem, premissas_ai_id, premissas_anteriores, adotado_por
+            )
+            SELECT numero_bem, %s, to_jsonb(a), %s
+            FROM imoveis_selecionados_analise a WHERE numero_bem = %s
+            """,
+            (sugestao["id"], usuario_id, numero_bem),
+        )
+        _upsert_analise_prospeccao(
+            cur, numero_bem, calcular_analise_prospeccao(dados),
+            usuario_id, usuario_nome, sugestao["id"],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return obter_analise(numero_bem)
+
+
 def _montar_resposta_analise_prospeccao(row, numero_bem):
     avaliacao = _build_avaliacao_dict(row)
     tem_analise_salva = row["valor_base_operacao"] is not None or row["valor_estimado_venda"] is not None
@@ -4869,6 +4975,8 @@ def _montar_resposta_analise_prospeccao(row, numero_bem):
             "desocupacao": float(row["desocupacao"]) if row["desocupacao"] is not None else 0.0,
             "itbi_percentual": float(row["itbi_percentual"]) if row["itbi_percentual"] is not None else None,
             "itbi_valor": float(row["itbi_valor"]) if row["itbi_valor"] is not None else None,
+            "itbi_base_calculo": _float_or_none(row.get("itbi_base_calculo")),
+            "outros_custos": row.get("outros_custos") or [],
             "documentacao": float(row["documentacao"]) if row["documentacao"] is not None else 0.0,
             "manutencao_agua_mensal": float(row["manutencao_agua_mensal"]) if row["manutencao_agua_mensal"] is not None else 0.0,
             "manutencao_luz_mensal": float(row["manutencao_luz_mensal"]) if row["manutencao_luz_mensal"] is not None else 0.0,
@@ -4914,6 +5022,11 @@ def _montar_resposta_analise_prospeccao(row, numero_bem):
         },
         "meta": {
             "prefill_source": prefill_source,
+            "premissas_adotadas_da_ia": bool(row.get("premissas_ai_id")),
+            "avaliacao_ia_atualizada_em": (
+                row["avaliacao_ia_atualizada_em"].isoformat()
+                if row.get("avaliacao_ia_atualizada_em") else None
+            ),
             "contexto_oferta": _contexto_oferta_resposta(row),
             "avaliacao_automatica": avaliacao,
             "created_by": row["created_by"],
@@ -4929,6 +5042,7 @@ def _montar_resposta_analise_prospeccao(row, numero_bem):
 def obter_analise_prospeccao_selecionado(numero_bem):
     _garantir_colunas_prospeccao_autoria()
     _garantir_tabela_prospeccao_analise()
+    _garantir_tabela_ai_analise()
     conn, cur = conectar()
     try:
         cur.execute(
@@ -4966,6 +5080,10 @@ def obter_analise_prospeccao_selecionado(numero_bem):
                 COALESCE(NULLIF(uu.name, ''), NULLIF(a.updated_by_name, ''), uu.email) AS updated_by_name,
                 a.created_at,
                 a.updated_at,
+                a.itbi_base_calculo,
+                a.outros_custos,
+                a.premissas_ai_id,
+                ai.updated_at AS avaliacao_ia_atualizada_em,
                 v.valor_venda,
                 v.valor_avaliacao,
                 COALESCE(s.valor_maximo, v.valor_venda, v.valor_avaliacao) AS valor_minimo,
@@ -4995,6 +5113,9 @@ def obter_analise_prospeccao_selecionado(numero_bem):
                 ON a.numero_bem = s.numero_bem
             LEFT JOIN vw_imoveis_prospeccao_latest v
                 ON v.numero_bem = s.numero_bem
+            LEFT JOIN imoveis_selecionados_ai_analise ai
+                ON ai.numero_bem = s.numero_bem
+                AND NULLIF(BTRIM(ai.analise_texto), '') IS NOT NULL
             LEFT JOIN avaliacoes av
                 ON av.numero_bem = s.numero_bem
             LEFT JOIN users cu
@@ -5009,13 +5130,16 @@ def obter_analise_prospeccao_selecionado(numero_bem):
         row = cur.fetchone()
         if not row:
             return None
-        return _montar_resposta_analise_prospeccao(row, numero_bem)
+        resultado = _montar_resposta_analise_prospeccao(row, numero_bem)
+        _anexar_sugestao_premissas(cur, numero_bem, row, resultado)
+        return resultado
     finally:
         conn.close()
 
 
 def obter_analise_prospeccao_capturado(numero_bem):
     _garantir_tabela_prospeccao_analise()
+    _garantir_tabela_ai_analise()
     conn, cur = conectar()
     try:
         cur.execute(
@@ -5053,6 +5177,10 @@ def obter_analise_prospeccao_capturado(numero_bem):
                 COALESCE(NULLIF(uu.name, ''), NULLIF(a.updated_by_name, ''), uu.email) AS updated_by_name,
                 a.created_at,
                 a.updated_at,
+                a.itbi_base_calculo,
+                a.outros_custos,
+                a.premissas_ai_id,
+                ai.updated_at AS avaliacao_ia_atualizada_em,
                 v.valor_venda,
                 v.valor_avaliacao,
                 v.financia,
@@ -5079,6 +5207,9 @@ def obter_analise_prospeccao_capturado(numero_bem):
             LEFT JOIN vw_prospeccoes_contexto ctx ON ctx.numero_bem = v.numero_bem
             LEFT JOIN imoveis_selecionados_analise a
                 ON a.numero_bem = v.numero_bem
+            LEFT JOIN imoveis_selecionados_ai_analise ai
+                ON ai.numero_bem = v.numero_bem
+                AND NULLIF(BTRIM(ai.analise_texto), '') IS NOT NULL
             LEFT JOIN avaliacoes av
                 ON av.numero_bem = v.numero_bem
             LEFT JOIN users cu
@@ -5093,12 +5224,16 @@ def obter_analise_prospeccao_capturado(numero_bem):
         row = cur.fetchone()
         if not row:
             return None
-        return _montar_resposta_analise_prospeccao(row, numero_bem)
+        resultado = _montar_resposta_analise_prospeccao(row, numero_bem)
+        _anexar_sugestao_premissas(cur, numero_bem, row, resultado)
+        return resultado
     finally:
         conn.close()
 
 
-def _upsert_analise_prospeccao(cur, numero_bem, calculada, current_user_id=None, current_user_name=None):
+def _upsert_analise_prospeccao(
+    cur, numero_bem, calculada, current_user_id=None, current_user_name=None, premissas_ai_id=None
+):
     cur.execute(
         """
         INSERT INTO imoveis_selecionados_analise (
@@ -5131,10 +5266,14 @@ def _upsert_analise_prospeccao(cur, numero_bem, calculada, current_user_id=None,
             created_by_name,
             updated_by,
             updated_by_name,
+            itbi_base_calculo,
+            outros_custos,
+            premissas_ai_id,
             oferta_referencia
         )
         VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            %s, %s::jsonb, %s,
             (SELECT prospeccao_oferta_referencia(to_jsonb(p))
              FROM vw_imoveis_prospeccao_latest p WHERE p.numero_bem = %s)
         )
@@ -5167,7 +5306,10 @@ def _upsert_analise_prospeccao(cur, numero_bem, calculada, current_user_id=None,
             ganho_capital_valor = EXCLUDED.ganho_capital_valor,
             updated_by = EXCLUDED.updated_by,
             updated_by_name = EXCLUDED.updated_by_name,
-            updated_at = now()
+            itbi_base_calculo = EXCLUDED.itbi_base_calculo,
+            outros_custos = EXCLUDED.outros_custos,
+            premissas_ai_id = EXCLUDED.premissas_ai_id,
+            updated_at = clock_timestamp()
         """,
         (
             numero_bem,
@@ -5199,6 +5341,9 @@ def _upsert_analise_prospeccao(cur, numero_bem, calculada, current_user_id=None,
             current_user_name,
             current_user_id,
             current_user_name,
+            calculada["itbi_base_calculo"],
+            json.dumps(calculada["outros_custos"]),
+            premissas_ai_id,
             numero_bem,
         ),
     )
@@ -5216,9 +5361,12 @@ def salvar_analise_prospeccao_selecionado(numero_bem, payload, current_user_id=N
         if not cur.fetchone():
             return None
 
+        anterior = _bloquear_premissas_manuais(cur, numero_bem)
         calculada = calcular_analise_prospeccao({
             **(payload or {}),
             "numero_bem": numero_bem,
+            "itbi_base_calculo": anterior.get("itbi_base_calculo"),
+            "outros_custos": anterior.get("outros_custos"),
         })
         _upsert_analise_prospeccao(cur, numero_bem, calculada, current_user_id, current_user_name)
         conn.commit()
@@ -5239,9 +5387,12 @@ def salvar_analise_prospeccao_capturado(numero_bem, payload, current_user_id=Non
         if not cur.fetchone():
             return None
 
+        anterior = _bloquear_premissas_manuais(cur, numero_bem)
         calculada = calcular_analise_prospeccao({
             **(payload or {}),
             "numero_bem": numero_bem,
+            "itbi_base_calculo": anterior.get("itbi_base_calculo"),
+            "outros_custos": anterior.get("outros_custos"),
         })
         _upsert_analise_prospeccao(cur, numero_bem, calculada, current_user_id, current_user_name)
         conn.commit()

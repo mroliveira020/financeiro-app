@@ -5,6 +5,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AvaliacaoDetalhadaModal } from "./ProspeccoesDetailModals";
@@ -191,6 +192,53 @@ describe("Ficha desktop do imóvel", () => {
     expect(within(scrollArea).getByRole("cell", { name: "R$ 180.000" })).toBeVisible();
     expect(within(content.getByRole("list")).getByRole("link", { name: "Fonte" }))
       .toHaveAttribute("href", "https://example.com/fonte");
+  });
+
+  it.each([
+    ["2026-11-30T18:00:00Z", true],
+    ["2026-11-28T18:00:00Z", false],
+    [null, false],
+  ])("explica a origem das premissas manuais com avaliação em %s", (evaluationDate, older) => {
+    render(<AvaliacaoDetalhadaModal {...fixture({
+      analiseDetalhada: {
+        calculos: { roi_esperado_percentual: 21.4 },
+        meta: {
+          prefill_source: "manual_existente",
+          updated_by_name: "Ana",
+          updated_at: "2026-11-29T18:00:00Z",
+          avaliacao_ia_atualizada_em: evaluationDate,
+        },
+      },
+    })} />);
+    expect(screen.getByText("Premissas manuais · Ana · 2026-11-29T18:00:00Z")).toBeVisible();
+    const notice = screen.queryByText(/premissas manuais são anteriores/);
+    if (older) expect(notice).toHaveTextContent(evaluationDate);
+    else expect(notice).not.toBeInTheDocument();
+  });
+
+  it("compara premissas e só solicita adoção após confirmar", async () => {
+    const onAdotarPremissas = vi.fn().mockResolvedValue(undefined);
+    render(<AvaliacaoDetalhadaModal {...fixture({
+      tab: "viabilidade",
+      onAdotarPremissas,
+      analiseDetalhada: {
+        inputs: { valor_estimado_venda: 180000, reforma: 5000 },
+        calculos: {},
+        meta: { sugestao_premissas: {
+          id: "revisao-1", revisao: 1, origem: "funil_conversa",
+          cenario: "base", publicada_em: "2026-11-30",
+          campos: { valor_estimado_venda: 0, reforma: null }, avisos: [],
+        } },
+      },
+    })} />);
+    fireEvent.click(screen.getByText("Premissas sugeridas pela Avaliação IA"));
+    expect(screen.getByText("R$ 180000")).toBeVisible();
+    expect(within(screen.getByRole("row", { name: /Valor estimado de venda/ })).getByText("R$ 0")).toBeVisible();
+    expect(screen.getByText("Não apurado · manter atual")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Adotar premissas sugeridas" }));
+    expect(onAdotarPremissas).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar adoção" }));
+    await waitFor(() => expect(onAdotarPremissas).toHaveBeenCalledWith("revisao-1"));
   });
 
   it("oferece comunicação, preserva mensagens e esconde o comando interno de inicialização", () => {

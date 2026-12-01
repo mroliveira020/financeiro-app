@@ -36,6 +36,7 @@ from models import (
     obter_enriquecimento_prospeccao,
     salvar_analise_prospeccao_capturado,
     salvar_analise_prospeccao_selecionado,
+    adotar_premissas_prospeccao,
     salvar_score_regiao_avaliacao,
     listar_prospectores_ativos,
     salvar_responsaveis_prospeccao_selecionado,
@@ -778,6 +779,8 @@ def put_prospeccao_selecionado_analise(numero_bem):
         return jsonify({"error": "Imóvel não encontrado em selecionados"}), 404
     if not _usuario_pode_operar_prospeccao(contexto, current_user):
         return jsonify({"error": "Você não tem permissão para editar a análise deste imóvel."}), 403
+    if "adotar_premissas" in payload:
+        return _adotar_premissas_do_imovel(numero_bem, payload, obter_analise_prospeccao_selecionado, current_user)
     result = salvar_analise_prospeccao_selecionado(
         numero_bem,
         payload,
@@ -815,6 +818,8 @@ def put_prospeccao_capturado_analise(numero_bem):
     contexto = buscar_contexto_operacao_prospeccao_capturado(numero_bem)
     if not contexto:
         return jsonify({"error": "Imóvel não encontrado em capturados"}), 404
+    if "adotar_premissas" in payload:
+        return _adotar_premissas_do_imovel(numero_bem, payload, obter_analise_prospeccao_capturado, current_user)
     result = salvar_analise_prospeccao_capturado(
         numero_bem,
         payload,
@@ -824,6 +829,21 @@ def put_prospeccao_capturado_analise(numero_bem):
     if not result:
         return jsonify({"error": "Imóvel não encontrado em capturados"}), 404
     return jsonify(result), 200
+
+
+def _adotar_premissas_do_imovel(numero_bem, payload, obter_analise, current_user):
+    try:
+        resultado = adotar_premissas_prospeccao(
+            numero_bem, payload["adotar_premissas"], obter_analise,
+            current_user["id"], current_user.get("name") or current_user.get("email"),
+        )
+    except ValueError as erro:
+        return jsonify({"error": str(erro)}), 400
+    except RuntimeError as erro:
+        return jsonify({"error": str(erro)}), 409
+    if resultado is None:
+        return jsonify({"error": "Imóvel não encontrado."}), 404
+    return jsonify(resultado), 200
 
 
 @app.route("/prospeccoes/selecionados/<numero_bem>/ai-analise", methods=["GET"])

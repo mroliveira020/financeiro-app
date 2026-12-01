@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import ProspeccaoDialog from "./ProspeccaoDialog";
+import ProspeccaoPremissasIA from "./ProspeccaoPremissasIA";
 import ProspeccaoDetailDesktop from "./ProspeccaoDetailDesktop";
 import { handleTabKeys } from "../../utils/handleTabKeys";
 import {
@@ -226,6 +227,7 @@ function AvaliacaoDetalhadaMobile({
   selecionandoNoFunil,
   jaSelecionadoNoFunil,
   canChat,
+  onAdotarPremissas,
   getLeilaoResumo,
   getLeiloesInfo,
   getMapsUrl,
@@ -512,7 +514,15 @@ function AvaliacaoDetalhadaMobile({
               </div>
 
               <div className="prospects-auto-comparaveis">
-                <h4>Análise financeira manual</h4>
+                <h4>Análise financeira</h4>
+                <ProspeccaoPremissasIA
+                  key={`${analiseDetalhada?.meta?.sugestao_premissas?.id}:${analiseDetalhada?.meta?.updated_at}`}
+                  analise={analiseDetalhada}
+                  onAdotar={onAdotarPremissas}
+                  formatarMoeda={formatarMoeda}
+                  formatarPercentual={formatarPercentual}
+                  formatarDataHoraCompacta={formatarDataHoraCompacta}
+                />
                 {analiseDetalhadaLoading ? (
                   <p className="prospects-empty">Carregando resumo financeiro...</p>
                 ) : analiseDetalhada?.calculos ? (

@@ -377,7 +377,7 @@ export default function Prospeccoes() {
   const openedFromLink = useRef(null);
   const outletContext = useOutletContext() || {};
   const setTopbarContent = outletContext.setTopbarContent;
-  const { user, hasRole } = useAuth();
+  const { user, hasRole, hasCapability } = useAuth();
   const [mobileAccess, setMobileAccess] = useState(() => detectMobileAccess());
   const [query, setQuery] = useProspeccaoQuery({ desktop: !mobileAccess });
   const {
@@ -1507,6 +1507,21 @@ export default function Prospeccoes() {
     }
   };
 
+  const handleAdotarPremissas = async (id) => {
+    const numeroBem = avaliacaoDetalhadaItem.codigo;
+    const origem = avaliacaoDetalhadaOrigem;
+    const session = hubSession.get(numeroBem, origem);
+    if (!session) return;
+    const data = await session.wait(salvarAnaliseSelecionado(numeroBem, {
+      adotar_premissas: { id, versao_manual: analiseDetalhada?.meta?.updated_at ?? null },
+    }, origem));
+    setAnaliseDetalhada(data);
+    setAnaliseCache((prev) => ({ ...prev, [`${origem}:${numeroBem}`]: data }));
+    setAvaliacaoDetalhadaItem((prev) => ({
+      ...prev, ...mapContextoOferta(data?.meta?.contexto_oferta || {}), analiseSalva: true,
+    }));
+  };
+
   const handleSolicitarEnriquecimento = async () => {
     if (!avaliacaoDetalhadaItem) return;
     const session = hubSession.get(avaliacaoDetalhadaItem.codigo, avaliacaoDetalhadaOrigem);
@@ -2210,6 +2225,7 @@ export default function Prospeccoes() {
         onSolicitarMatricula={handleSolicitarMatricula}
         onSolicitarEnriquecimento={handleSolicitarEnriquecimento}
         onSelecionarNoFunil={handleSelecionarNoHub}
+        onAdotarPremissas={hasCapability?.("admin", "editor", "prospector") ? handleAdotarPremissas : undefined}
         onAbrirAnalise={(item) => {
           if (!mobileAccess) setAvaliacaoDetalhadaTab("viabilidade");
           openAnaliseModal(item, avaliacaoDetalhadaOrigem);

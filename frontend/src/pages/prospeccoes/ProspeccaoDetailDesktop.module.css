@@ -295,6 +295,12 @@
   font-size: 12px;
   margin: 8px 0 0;
 }
+.premisesNotice {
+  background: #fff7e6;
+  border-left: 3px solid #c17a17;
+  color: #693d0f;
+  padding: 8px 12px;
+}
 .comparables {
   margin: 20px 0;
 }

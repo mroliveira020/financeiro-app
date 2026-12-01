@@ -68,6 +68,7 @@ const MONEY_FIELDS = new Set([
   "iptu_atraso",
   "desocupacao",
   "itbi_valor",
+  "itbi_base_calculo",
   "documentacao",
   "manutencao_agua_mensal",
   "manutencao_luz_mensal",
@@ -234,7 +235,10 @@ const computeAnalise = (draft, pairModes) => {
   const manutencaoCondominioMensal = roundMoney(draft.manutencao_condominio_mensal);
   const manutencaoIptuMensal = roundMoney(draft.manutencao_iptu_mensal);
 
-  const itbi = resolvePair(valorBaseOperacao, draft.itbi_percentual, draft.itbi_valor, pairModes.itbi);
+  const baseItbi = draft.itbi_base_calculo === "" || draft.itbi_base_calculo == null
+    ? valorBaseOperacao : roundMoney(draft.itbi_base_calculo);
+  const outrosCustos = (draft.outros_custos || []).reduce((total, item) => total + roundMoney(item.valor), 0);
+  const itbi = resolvePair(baseItbi, draft.itbi_percentual, draft.itbi_valor, pairModes.itbi);
   const leiloeiro = resolvePair(
     valorMaximoLance,
     draft.comissao_leiloeiro_percentual,
@@ -249,7 +253,7 @@ const computeAnalise = (draft, pairModes) => {
   );
 
   const despesasUnicas = roundMoney(
-    reforma + condominioAtraso + iptuAtraso + desocupacao + itbi.valor + documentacao
+    reforma + condominioAtraso + iptuAtraso + desocupacao + itbi.valor + documentacao + outrosCustos
   );
   const despesaMensalOperacional = roundMoney(
     manutencaoAguaMensal + manutencaoLuzMensal + manutencaoCondominioMensal + manutencaoIptuMensal

@@ -9,6 +9,7 @@ import {
   ArrowUpRightIcon,
 } from "./ProspeccoesShared";
 import styles from "./ProspeccaoDetailDesktop.module.css";
+import ProspeccaoPremissasIA from "./ProspeccaoPremissasIA";
 import TarefasPainel from "../../components/tarefas/TarefasPainel";
 import {
   MENSAGEM_VIABILIDADE_PENDENTE,
@@ -149,6 +150,7 @@ export default function ProspeccaoDetailDesktop({
   onSolicitarMatricula,
   onSolicitarEnriquecimento,
   onAbrirAnalise,
+  onAdotarPremissas,
   canChat,
   getLeiloesInfo,
   getMapsUrl,
@@ -202,13 +204,35 @@ export default function ProspeccaoDetailDesktop({
   const date = (value) =>
     value ? formatarDataHoraCompacta(value) : "Data não informada";
   const financial = analiseDetalhada?.calculos;
+  const financialMeta = analiseDetalhada?.meta;
+  const manualPremises = financialMeta?.prefill_source === "manual_existente";
+  const premisesDate = financialMeta?.updated_at || financialMeta?.created_at;
+  const premisesAuthor = financialMeta?.updated_at
+    ? financialMeta.updated_by_name
+    : financialMeta?.created_by_name;
+  const evaluationDate = financialMeta?.avaliacao_ia_atualizada_em;
+  const premisesOlder = manualPremises && premisesDate && evaluationDate
+    && Date.parse(premisesDate) < Date.parse(evaluationDate);
+  const premisesContext = manualPremises ? (
+    <>
+      <p className={styles.hint}>
+        {financialMeta.premissas_adotadas_da_ia ? "Premissas da Avaliação IA adotadas por" : "Premissas manuais"} · {premisesAuthor || "Autoria não informada"} · {date(premisesDate)}
+      </p>
+      {premisesOlder ? (
+        <p className={styles.premisesNotice}>
+          As premissas manuais são anteriores à atualização da Avaliação IA de {date(evaluationDate)}.
+          Os cálculos deste bloco usam os valores manuais salvos.
+        </p>
+      ) : null}
+    </>
+  ) : null;
   const vendaPendente = temVendaEstimadaPendente(analiseDetalhada);
   const financialEntries = financial
     ? [
         ["Capital investido", money(financial.capital_investido_estimado)],
         ["Custo total", money(financial.custo_total_imovel)],
         ["Lucro esperado", vendaPendente ? "A definir" : money(financial.lucro_esperado_valor)],
-        ["ROI estimado", vendaPendente ? "A definir" : formatarPercentual(financial.roi_esperado_percentual)],
+        ["ROI da viabilidade", vendaPendente ? "A definir" : formatarPercentual(financial.roi_esperado_percentual)],
       ]
     : [];
 
@@ -218,6 +242,7 @@ export default function ProspeccaoDetailDesktop({
         <p className={styles.empty}>Carregando análise financeira…</p>
       ) : financial ? (
         <>
+          {premisesContext}
           {vendaPendente && (
             <p role="status" className={styles.hint}>
               {MENSAGEM_VIABILIDADE_PENDENTE}
@@ -233,6 +258,14 @@ export default function ProspeccaoDetailDesktop({
       ) : (
         <p className={styles.empty}>Nenhuma análise financeira disponível.</p>
       )}
+      <ProspeccaoPremissasIA
+        key={`${financialMeta?.sugestao_premissas?.id}:${financialMeta?.updated_at}`}
+        analise={analiseDetalhada}
+        onAdotar={onAdotarPremissas}
+        formatarMoeda={formatarMoeda}
+        formatarPercentual={formatarPercentual}
+        formatarDataHoraCompacta={formatarDataHoraCompacta}
+      />
       <button
         className={styles.button}
         type="button"
@@ -770,7 +803,12 @@ export default function ProspeccaoDetailDesktop({
         {activeTab === "tarefas" ? <TarefasPainel key={item.codigo} context={{ numero_bem: item.codigo, nome: [item.cidade, item.bairro, item.codigo].filter(Boolean).join(' · ') }} /> : null}
         {activeTab === "viabilidade" ? (
             <section className={styles.card}>
-              {financialEditor || (
+              {financialEditor ? (
+                <>
+                  {premisesContext}
+                  {financialEditor}
+                </>
+              ) : (
                 <>
                   <h2>Viabilidade financeira</h2>
                   {financialSummary}
