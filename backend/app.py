@@ -517,6 +517,7 @@ def _post_ai_analise_chat_prospeccao(numero_bem, origem):
             },
             "origem": origem,
         },
+        created_by=current_user["id"],
     )
     sinalizado = _sinalizar_mac_mini()
     app.logger.info(
@@ -584,6 +585,7 @@ def _post_matricula_prospeccao(numero_bem, origem):
             },
             "origem": origem,
         },
+        created_by=current_user["id"],
     )
     sinalizado = _sinalizar_mac_mini()
     app.logger.info(
@@ -621,6 +623,7 @@ def _post_enriquecimento_prospeccao(numero_bem, origem):
             },
             "origem": origem,
         },
+        created_by=current_user["id"],
     )
     sinalizado = _sinalizar_mac_mini()
     app.logger.info(

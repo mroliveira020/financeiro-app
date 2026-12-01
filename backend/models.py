@@ -4752,9 +4752,16 @@ def _inferir_analise_texto_do_historico(historico_chat):
     return None
 
 
-def criar_job_ai_prospeccao(numero_bem, tipo, input_payload=None):
+def criar_job_ai_prospeccao(numero_bem, tipo, input_payload=None, *, created_by):
+    if not isinstance(created_by, int) or isinstance(created_by, bool) or created_by < 1:
+        raise ValueError("O pedido de IA precisa de um usuário autenticado.")
     conn, cur = conectar()
     try:
+        cur.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"ia_jobs:{numero_bem}:{tipo}",),
+        )
+        input_json = json.dumps(input_payload or {})
         cur.execute(
             """
             UPDATE ia_jobs
@@ -4776,14 +4783,19 @@ def criar_job_ai_prospeccao(numero_bem, tipo, input_payload=None):
             """
             SELECT id, numero_bem, tipo, status
             FROM ia_jobs
-            WHERE numero_bem = %s AND tipo = %s AND status IN ('pending', 'processing')
+            WHERE numero_bem = %s
+              AND tipo = %s
+              AND created_by = %s
+              AND (%s <> 'chat' OR input->>'mensagem' = (%s::jsonb)->>'mensagem')
+              AND status IN ('pending', 'processing')
             ORDER BY created_at DESC
             LIMIT 1
             """,
-            (numero_bem, tipo),
+            (numero_bem, tipo, created_by, tipo, input_json),
         )
         existente = cur.fetchone()
         if existente:
+            conn.commit()
             return {
                 "job_id": str(existente["id"]),
                 "numero_bem": existente["numero_bem"],
@@ -4799,16 +4811,18 @@ def criar_job_ai_prospeccao(numero_bem, tipo, input_payload=None):
                 numero_bem,
                 tipo,
                 input,
+                created_by,
                 status
             )
-            VALUES (%s, %s, %s, %s::jsonb, 'pending')
+            VALUES (%s, %s, %s, %s::jsonb, %s, 'pending')
             RETURNING id, numero_bem, tipo, status
             """,
             (
                 job_id,
                 numero_bem,
                 tipo,
-                json.dumps(input_payload or {}),
+                input_json,
+                created_by,
             ),
         )
         row = cur.fetchone()
