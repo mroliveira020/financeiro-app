@@ -2,6 +2,7 @@ services:
   # Backend para o Site (UI pública)
   - type: web
     name: site-backend
+    healthCheckPath: /healthz
     env: python
     rootDir: backend
     plan: free

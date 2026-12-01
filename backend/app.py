@@ -141,9 +141,14 @@ app.register_blueprint(auth_bp)
 # 🔹 HEALTHCHECK
 # =====================================================
 
-@app.route("/healthz", methods=["GET"]) 
+@app.route("/healthz", methods=["GET"])
+@limiter.exempt
 def healthz():
-    return jsonify({"status": "ok"}), 200
+    response = jsonify({"status": "ok"})
+    revisao = os.getenv("RENDER_GIT_COMMIT", "")[:7]
+    if revisao:
+        response.headers["X-App-Revision"] = revisao
+    return response
 
 
 # =====================================================
@@ -375,6 +380,7 @@ def get_prospeccoes_capturados():
         diagnostico["flask_ms"] = round((time.perf_counter() - g._start_time) * 1000, 1)
         diagnostico["wsgi_multithread"] = bool(request.environ.get("wsgi.multithread"))
         diagnostico["backend_commit"] = os.getenv("RENDER_GIT_COMMIT", "")[:7]
+        diagnostico["preparo_worker_ms"] = app.config.get("PROSPECCAO_PREPARO_MS")
     response = jsonify({
         "data": result["data"],
         "total": result["total"],

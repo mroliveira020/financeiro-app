@@ -3,6 +3,7 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 from flask import g
+from psycopg2 import OperationalError
 from app import app
 from models import listar_prospeccoes_capturados, _normalizar_busca_prospeccao, listar_sugestoes_prospeccao
 
@@ -70,6 +71,23 @@ class ProspeccoesDesktopTestCase(unittest.TestCase):
         self.assertEqual(params[-2:], [50, 0])
         self.assertEqual(resultado, {"data": [], "total": 0, "avaliados_ocultos": 2})
         connection.commit.assert_not_called()
+
+    @patch("models._garantir_tabela_ai_analise")
+    @patch("models.conectar")
+    def test_repete_leitura_uma_vez_e_descarta_conexao_interrompida(self, conectar, _garantir):
+        interrompida, retomada = MagicMock(), MagicMock()
+        primeiro_cursor, segundo_cursor = MagicMock(), MagicMock()
+        primeiro_cursor.execute.side_effect = OperationalError("Conexão interrompida")
+        segundo_cursor.fetchall.return_value = [{"total": 0, "avaliados_ocultos": 0, "numero_bem": None}]
+        conectar.side_effect = [(interrompida, primeiro_cursor), (retomada, segundo_cursor)]
+        diagnostico = {}
+        resultado = listar_prospeccoes_capturados(diagnostico=diagnostico)
+        self.assertEqual(resultado["data"], [])
+        self.assertEqual(diagnostico["reconexoes"], 1)
+        self.assertEqual(primeiro_cursor.execute.call_args, segundo_cursor.execute.call_args)
+        interrompida.close.assert_called_once_with(discard=True)
+        retomada.close.assert_called_once_with()
+        retomada.commit.assert_not_called()
 
     def test_normaliza_acentos_e_santo_abreviado(self):
         for texto in ['Santo Antônio', 'Santo Antonio', 'sto Antônio', 'Sto. Antônio', 'STO. ANTONIO']:

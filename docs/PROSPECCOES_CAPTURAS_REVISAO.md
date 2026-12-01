@@ -73,3 +73,5 @@ Para imóveis ausentes, `ultimo_visto_em` usa a conclusão da captura completa m
 ### Diagnóstico de desempenho
 
 Abra `/prospeccoes?diagnostico=1` para registrar no console do Chrome uma linha `FUNIL-05` após a primeira pintura da lista. `httpMs` mede a requisição vista pelo navegador. `flask_ms` mede o processamento antes da serialização, incluindo `consulta_ms` (consulta mais transporte até o PostgreSQL). `renderMs` mede do fim do mapeamento até o segundo quadro de animação. `totalMs` parte do início da navegação. Faça múltiplas recargas com a mesma sessão e compare amostras do mesmo tamanho. O diagnóstico opt-in registra apenas medidas e contagens.
+
+No backend web do portal, o worker inicializa as conexões do pool e verifica o esquema da lista por leitura antes de atender requisições. O Blueprint usa `/healthz` como verificação HTTP de prontidão e o cabeçalho `X-App-Revision` identifica o commit quando servido pelo Render. Na primeira lista da versão, compare `preparo_worker_ms` com `schema_ms` e `conexao_ms` para separar o preparo do worker do tempo da requisição. `reconexoes` indica se a leitura foi retomada após descartar uma conexão interrompida.

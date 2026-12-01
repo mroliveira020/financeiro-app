@@ -20,16 +20,16 @@ class ConnectionWrapper:
     def __getattr__(self, name):
         return getattr(self._conn, name)
 
-    def close(self):
+    def close(self, *, discard=False):
         if self._conn is None:
             return
         try:
-            if not self._conn.closed:
+            if not discard and not self._conn.closed:
                 self._conn.rollback()
-        except Exception:
-            pass
+        except psycopg2.Error:
+            discard = True
         finally:
-            self._pool.putconn(self._conn)
+            self._pool.putconn(self._conn, close=discard)
             self._conn = None
 
 
@@ -57,6 +57,11 @@ def _init_pool():
                 "port": os.getenv("DB_PORT", "5432"),
             }
 
+            if portal_producao:
+                conn_params.update(
+                    connect_timeout=5, keepalives=1, keepalives_idle=30,
+                    keepalives_interval=10, keepalives_count=3,
+                )
             _POOL = pool.ThreadedConnectionPool(min_conn, max_conn, **conn_params)
     return _POOL
 
@@ -65,7 +70,10 @@ def conectar(*, autocommit=False):
     """Obtém conexão (pooling) com cursor DictCursor."""
     pool_obj = _init_pool()
     conn = pool_obj.getconn()
-    conn.autocommit = autocommit
-    wrapper = ConnectionWrapper(conn, pool_obj)
-    cursor = conn.cursor(cursor_factory=extras.DictCursor)
-    return wrapper, cursor
+    try:
+        conn.autocommit = autocommit
+        cursor = conn.cursor(cursor_factory=extras.DictCursor)
+    except psycopg2.Error:
+        pool_obj.putconn(conn, close=True)
+        raise
+    return ConnectionWrapper(conn, pool_obj), cursor

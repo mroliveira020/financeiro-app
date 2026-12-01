@@ -12,6 +12,7 @@ from collections import defaultdict
 from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+from psycopg2 import InterfaceError, OperationalError
 from psycopg2.errors import UniqueViolation
 from db_connection import conectar
 from config import PROSPECCAO_AVALIACAO_VALIDADE_DIAS
@@ -1474,7 +1475,7 @@ def _garantir_tabela_prospeccao_analise():
 
 
 @lru_cache(maxsize=1)
-def _garantir_tabela_ai_analise():
+def verificar_schema_lista_prospeccao():
     conn, cur = conectar(autocommit=True)
     try:
         cur.execute("""
@@ -1485,11 +1486,15 @@ def _garantir_tabela_ai_analise():
                      AND conname = 'imoveis_selecionados_ai_analise_numero_bem_fkey'
                ) AS pronto
         """)
-        if cur.fetchone()["pronto"]:
-            return
+        return cur.fetchone()["pronto"]
     finally:
         conn.close()
 
+
+@lru_cache(maxsize=1)
+def _garantir_tabela_ai_analise():
+    if verificar_schema_lista_prospeccao():
+        return
     conn, cur = conectar()
     try:
         cur.execute(
@@ -1768,23 +1773,22 @@ def obter_usuario_por_email(email: str) -> dict | None:
 
 
 def obter_usuario_por_id(user_id: int) -> dict | None:
-    _garantir_tabela_usuarios()
-    conn, cur = conectar()
+    # A inicialização de capacidades pode abrir sua própria conexão.
+    _garantir_tabela_user_capabilities()
+    conn, cur = conectar(autocommit=True)
     try:
         cur.execute(
             """
-            SELECT id, name, email, role, pix_key, ai_access, is_active
-            FROM users
-            WHERE id = %s
+            SELECT u.id, u.name, u.email, u.role, u.pix_key, u.ai_access, u.is_active,
+                   ARRAY(SELECT capability FROM user_capabilities
+                         WHERE user_id = u.id ORDER BY capability) AS capabilities
+            FROM users u
+            WHERE u.id = %s
             """,
             (user_id,),
         )
         row = cur.fetchone()
-        if not row:
-            return None
-        payload = dict(row)
-        payload["capabilities"] = _listar_capacidades_usuario_cur(cur, payload["id"])
-        return payload
+        return dict(row) if row else None
     finally:
         conn.close()
 
@@ -3477,8 +3481,6 @@ def listar_prospeccoes_capturados(
     inicio = time.perf_counter()
     _garantir_tabela_ai_analise()
     apos_schema = time.perf_counter()
-    conn, cur = conectar(autocommit=True)
-    apos_conexao = time.perf_counter()
     if somente_revisao:
         fonte_base = """
             FROM vw_prospeccoes_contexto p
@@ -3775,12 +3777,33 @@ def listar_prospeccoes_capturados(
         FROM contagem LEFT JOIN detalhes ON TRUE
         ORDER BY detalhes.posicao
     """
-    antes_sql = time.perf_counter()
-    try:
-        cur.execute(query, params + [limit, offset])
-        linhas = cur.fetchall()
-    finally:
-        conn.close()
+    conexao_ms = consulta_ms = 0
+    for tentativa in range(2):
+        antes_conexao = time.perf_counter()
+        conn = None
+        descartar = False
+        try:
+            conn, cur = conectar(autocommit=True)
+            antes_sql = time.perf_counter()
+            conexao_ms += (antes_sql - antes_conexao) * 1000
+            cur.execute(query, params + [limit, offset])
+            linhas = cur.fetchall()
+        except (InterfaceError, OperationalError) as erro:
+            codigo = erro.pgcode
+            descartar = not codigo or codigo.startswith("08") or codigo == "57P01"
+            if not descartar or tentativa:
+                raise
+            if conn is None:
+                conexao_ms += (time.perf_counter() - antes_conexao) * 1000
+        else:
+            break
+        finally:
+            if conn is not None:
+                consulta_ms += (time.perf_counter() - antes_sql) * 1000
+                if descartar:
+                    conn.close(discard=True)
+                else:
+                    conn.close()
     apos_sql = time.perf_counter()
     total = linhas[0]["total"]
     ocultos = linhas[0]["avaliados_ocultos"]
@@ -3867,8 +3890,9 @@ def listar_prospeccoes_capturados(
     if diagnostico is not None:
         diagnostico.update(
             schema_ms=round((apos_schema - inicio) * 1000, 1),
-            conexao_ms=round((apos_conexao - apos_schema) * 1000, 1),
-            consulta_ms=round((apos_sql - antes_sql) * 1000, 1),
+            conexao_ms=round(conexao_ms, 1),
+            consulta_ms=round(consulta_ms, 1),
+            reconexoes=tentativa,
             montagem_ms=round((time.perf_counter() - apos_sql) * 1000, 1),
         )
     return {"total": total, "avaliados_ocultos": ocultos, "data": result}
