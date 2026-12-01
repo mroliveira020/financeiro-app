@@ -374,6 +374,7 @@ def get_prospeccoes_capturados():
     if diagnostico is not None:
         diagnostico["flask_ms"] = round((time.perf_counter() - g._start_time) * 1000, 1)
         diagnostico["wsgi_multithread"] = bool(request.environ.get("wsgi.multithread"))
+        diagnostico["backend_commit"] = os.getenv("RENDER_GIT_COMMIT", "")[:7]
     response = jsonify({
         "data": result["data"],
         "total": result["total"],
