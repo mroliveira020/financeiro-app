@@ -35,39 +35,41 @@ export function AuthProvider({ children }) {
       return;
     }
 
-    let ativo = true;
+    const controller = new AbortController();
     const shouldBlock = !userRef.current;
-    if (shouldBlock) {
-      setLoading(true);
-    } else {
-      setLoading(false);
-    }
+    let retryTimer;
+    setLoading(shouldBlock);
     setAuthError(null);
 
-    api
-      .get("/auth/me")
-      .then((response) => {
-        if (!ativo) return;
+    const validarSessao = async (tentativa = 0) => {
+      try {
+        const response = await api.get("/auth/me", { signal: controller.signal });
+        if (controller.signal.aborted) return;
         setUser(response.data);
         storeSession(token, response.data);
-      })
-      .catch((error) => {
-        if (!ativo) return;
-        console.error("[auth] Sessão inválida:", error);
-        clearSession();
-        setToken("");
-        setUser(null);
-        setAuthError("Sessão expirada. Faça login novamente.");
-      })
-      .finally(() => {
-        if (!ativo) return;
-        if (shouldBlock) {
-          setLoading(false);
+        setAuthError(null);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const status = error?.response?.status;
+        if (status === 401 || status === 403) {
+          clearSession();
+          setToken("");
+          setUser(null);
+          setAuthError("Sessão expirada. Faça login novamente.");
+        } else if (tentativa === 0) {
+          retryTimer = window.setTimeout(() => validarSessao(1), 1200);
+          return;
+        } else {
+          setAuthError("Não foi possível verificar a sessão agora. Tente novamente em instantes.");
         }
-      });
+      }
+      if (shouldBlock && !controller.signal.aborted) setLoading(false);
+    };
 
+    validarSessao();
     return () => {
-      ativo = false;
+      controller.abort();
+      window.clearTimeout(retryTimer);
     };
   }, [token]);
 

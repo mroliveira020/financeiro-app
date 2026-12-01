@@ -1,3 +1,5 @@
+import gzip
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 from flask import g
@@ -27,6 +29,17 @@ class ProspeccoesDesktopTestCase(unittest.TestCase):
         self.assertEqual(args['busca'], 'Barra')
         self.assertTrue(args['avaliados'])
         self.assertTrue(args['oportunidade'])
+
+    def test_rota_comprime_a_lista_quando_o_cliente_aceita_gzip(self):
+        resultado = {"data": [{"numero_bem": "123", "detalhes": "Descrição " * 200}], "total": 1}
+        with patch("app.listar_prospeccoes_capturados", return_value=resultado):
+            comprimida = self.client.get("/prospeccoes/capturados", headers={"Accept-Encoding": "gzip"})
+            normal = self.client.get("/prospeccoes/capturados", headers={"Accept-Encoding": "gzip;q=0"})
+        self.assertEqual(comprimida.headers["Content-Encoding"], "gzip")
+        self.assertIn("Accept-Encoding", comprimida.headers["Vary"])
+        self.assertNotIn("Content-Encoding", normal.headers)
+        self.assertEqual(json.loads(gzip.decompress(comprimida.data)), normal.json)
+        self.assertLess(len(comprimida.data), len(normal.data))
 
     def test_rota_rejeita_faixa_invertida_negativa_e_nao_finita(self):
         for query in ['lance_min=200&lance_max=100', 'lance_min=-1', 'lance_max=NaN', 'lance_max=Infinity', 'lance_min=abc', 'avaliados=talvez']:

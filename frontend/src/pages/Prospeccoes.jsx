@@ -642,6 +642,9 @@ export default function Prospeccoes() {
         console.info("FUNIL-05", JSON.stringify({
           inicioMs: Math.round(inicio),
           httpMs: recurso ? Math.round(recurso.duration) : null,
+          ttfbMs: recurso?.requestStart ? Math.round(recurso.responseStart - recurso.requestStart) : null,
+          downloadMs: recurso?.responseStart ? Math.round(recurso.responseEnd - recurso.responseStart) : null,
+          bytesTransferidos: recurso?.encodedBodySize || null,
           apiAteJsonMs: Math.round(respostaMs - inicio),
           mapeamentoMs: Math.round(mapeamentoFim - respostaMs),
           renderMs: Math.round(fim - mapeamentoFim),
@@ -666,14 +669,14 @@ export default function Prospeccoes() {
 
   useEffect(() => {
     if (!carregarApoioProspec) return;
-    if (user?.role !== "admin") {
+    if (!includeInactiveSelecionados) {
       setResponsaveisDisponiveis([]);
       return;
     }
     fetchResponsaveisDisponiveis()
       .then((data) => setResponsaveisDisponiveis(data || []))
       .catch(() => setResponsaveisDisponiveis([]));
-  }, [user, carregarApoioProspec]);
+  }, [includeInactiveSelecionados, carregarApoioProspec]);
 
   useEffect(() => {
     if (!mobileAccess || !canAccessFinance) return undefined;

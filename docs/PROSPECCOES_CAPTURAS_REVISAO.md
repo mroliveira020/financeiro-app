@@ -69,3 +69,7 @@ O GET de `/prospeccoes/capturados` conta e pagina o mesmo recorte dentro de uma 
 Com `avaliados=sim&presenca=presentes`, `avaliados_ocultos` conta os avaliados ausentes que também satisfazem os demais filtros. Na interface, o atalho muda a presença para ausentes e volta à primeira página, preservando os demais filtros.
 
 Para imóveis ausentes, `ultimo_visto_em` usa a conclusão da captura completa mais recente em que o código consta na listagem da mesma fonte e UF. Se esse histórico não existir, usa o registro de coleta mais recente com disponibilidade confirmada na mesma fonte e UF. O campo fica nulo quando não há registro de presença.
+
+### Diagnóstico de desempenho
+
+Abra `/prospeccoes?diagnostico=1` para registrar no console do Chrome uma linha `FUNIL-05` após a primeira pintura da lista. `httpMs` mede a requisição vista pelo navegador. `flask_ms` mede o processamento antes da serialização, incluindo `consulta_ms` (consulta mais transporte até o PostgreSQL). `renderMs` mede do fim do mapeamento até o segundo quadro de animação. `totalMs` parte do início da navegação. Faça múltiplas recargas com a mesma sessão e compare amostras do mesmo tamanho. O diagnóstico opt-in registra apenas medidas e contagens.

@@ -1415,6 +1415,7 @@ def _garantir_tabela_prospeccao_observacoes():
         conn.close()
 
 
+@lru_cache(maxsize=1)
 def _garantir_tabela_prospeccao_analise():
     conn, cur = conectar()
     try:
@@ -1499,6 +1500,7 @@ def _garantir_tabela_ai_analise():
         conn.close()
 
 
+@lru_cache(maxsize=1)
 def _garantir_tabela_prospeccao_responsaveis():
     conn, cur = conectar()
     try:
@@ -3471,7 +3473,12 @@ def listar_prospeccoes_capturados(
         recomendacao = "p"
     else:
         fonte_base = """
-            FROM vw_imoveis_prospeccao_latest p
+            FROM imoveis_prospeccao p
+            JOIN (
+                SELECT numero_bem, MAX(coletado_em) AS coletado_em
+                FROM imoveis_prospeccao
+                GROUP BY numero_bem
+            ) ultima USING (numero_bem, coletado_em)
             LEFT JOIN capturas_recentes c ON c.fonte = p.fonte AND c.uf = TRIM(p.uf)
             LEFT JOIN prospeccao_captura_itens i ON i.captura_id = c.id AND i.numero_bem = p.numero_bem
         """
@@ -3947,7 +3954,11 @@ def listar_prospeccoes_selecionados(
             a.ganho_capital_valor,
             ctx.data_recomendada AS data_leilao
         FROM imoveis_selecionados s
-        LEFT JOIN vw_prospeccoes_contexto ctx ON ctx.numero_bem = s.numero_bem
+        LEFT JOIN LATERAL (
+            SELECT contexto.* FROM vw_prospeccoes_contexto contexto
+            WHERE contexto.numero_bem = s.numero_bem
+            OFFSET 0
+        ) ctx ON TRUE
         LEFT JOIN users u
             ON u.id = s.created_by
         LEFT JOIN users u_inativador
@@ -5705,7 +5716,7 @@ def buscar_autoria_prospeccao_selecionado(numero_bem):
 
 
 def listar_prospectores_ativos():
-    _garantir_tabela_prospeccao_responsaveis()
+    _garantir_tabela_usuarios()
     conn, cur = conectar()
     try:
         cur.execute(

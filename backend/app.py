@@ -72,6 +72,7 @@ from config import (
 from security import requires_auth, requires_editor_token, requires_prospeccao_write, get_current_user
 from ratelimit import limiter
 from werkzeug.middleware.proxy_fix import ProxyFix
+import gzip
 import time, json
 import os
 import requests as _req
@@ -93,7 +94,12 @@ else:
     app.logger.warning("cors_disabled_missing_allowed_origins")
 
 if cors_resources:
-    CORS(app, resources=cors_resources)
+    cors_padrao = cors_resources[r"/*"]
+    CORS(app, resources={
+        r"^/prospeccoes/capturados$": {**cors_padrao, "max_age": 300},
+        r"^/auth/me$": {**cors_padrao, "max_age": 300},
+        **cors_resources,
+    })
 
 
 def _ids_imoveis_financeiro_permitidos(current_user):
@@ -367,7 +373,7 @@ def get_prospeccoes_capturados():
     )
     if diagnostico is not None:
         diagnostico["flask_ms"] = round((time.perf_counter() - g._start_time) * 1000, 1)
-    return jsonify({
+    response = jsonify({
         "data": result["data"],
         "total": result["total"],
         "avaliados_ocultos": result.get("avaliados_ocultos", 0),
@@ -375,6 +381,16 @@ def get_prospeccoes_capturados():
         "page_size": page_size,
         **({"diagnostico": diagnostico} if diagnostico is not None else {}),
     })
+    response.vary.add("Accept-Encoding")
+    if request.accept_encodings["gzip"] > 0 and len(response.data) >= 1024:
+        response.set_data(gzip.compress(response.data, compresslevel=4, mtime=0))
+        response.headers["Content-Encoding"] = "gzip"
+    if diagnostico is not None:
+        origin = request.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS_LIST:
+            response.headers["Timing-Allow-Origin"] = origin
+            response.vary.add("Origin")
+    return response
 
 
 @app.route("/prospeccoes/selecionados", methods=["GET"])
