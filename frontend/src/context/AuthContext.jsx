@@ -20,7 +20,7 @@ const normalizeCapabilities = (user) => {
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => getAccessToken());
   const [user, setUser] = useState(() => getStoredUser());
-  const [loading, setLoading] = useState(!!token);
+  const [loading, setLoading] = useState(!!token && !user);
   const [authError, setAuthError] = useState(null);
   const userRef = useRef(user);
 

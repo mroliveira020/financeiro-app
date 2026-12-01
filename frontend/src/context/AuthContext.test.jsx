@@ -14,7 +14,8 @@ vi.mock("../services/auth", () => ({
 }));
 
 function Sessao() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
+  if (isLoading) return <p>Carregando sessão</p>;
   return <p>{isAuthenticated ? "Sessão ativa" : "Sessão encerrada"}</p>;
 }
 
@@ -30,6 +31,15 @@ describe("Revalidação da sessão", () => {
     api.get.mockRejectedValue(erro);
     render(<AuthProvider><Sessao /></AuthProvider>);
   }
+
+  it("abre a rota com o usuário salvo enquanto revalida a sessão", () => {
+    getAccessToken.mockReturnValue("sessao-de-teste");
+    getStoredUser.mockReturnValue({ id: 2, role: "admin" });
+    api.get.mockReturnValue(new Promise(() => {}));
+    render(<AuthProvider><Sessao /></AuthProvider>);
+    expect(screen.getByText("Sessão ativa")).toBeVisible();
+    expect(api.get).toHaveBeenCalledWith("/auth/me", expect.any(Object));
+  });
 
   it("preserva o login e tenta revalidar em caso de falha transitória", async () => {
     montar(new Error("Network Error"));

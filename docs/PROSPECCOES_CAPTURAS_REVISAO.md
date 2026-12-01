@@ -76,3 +76,5 @@ Abra `/prospeccoes?diagnostico=1` para registrar no console do Chrome uma linha 
 
 No backend web do portal, o worker inicializa as conexões do pool e verifica o esquema da lista por leitura antes de atender requisições. O Blueprint usa `/healthz` como verificação HTTP de prontidão e o cabeçalho `X-App-Revision` identifica o commit quando servido pelo Render. Na primeira lista da versão, compare `preparo_worker_ms` com `schema_ms` e `conexao_ms` para separar o preparo do worker do tempo da requisição. `reconexoes` indica se a leitura foi retomada após descartar uma conexão interrompida.
 O portal em produção mantém um mínimo de duas conexões no pool para atender as duas threads. O diagnóstico registra o mínimo efetivo em `pool_minimo`, mesmo que uma configuração anterior use `DB_POOL_MIN=1`.
+
+Para decompor a espera anterior à API no Chrome, use `htmlTtfbMs` e `htmlFimMs` para o HTML, `jsPrincipalFimMs` para o fim da transferência do arquivo principal, `entradaJsMs` para a entrada no módulo depois de suas dependências e `reactAteApiMs` para a montagem até a primeira chamada. Os tempos absolutos partem do início da navegação.

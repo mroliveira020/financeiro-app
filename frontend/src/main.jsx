@@ -4,11 +4,12 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import "./index.css";
 
-// ✅ Importação do Bootstrap CSS
 import "bootstrap/dist/css/bootstrap.min.css";
 
-// ✅ Importação do Bootstrap JS (para o Modal funcionar)
-import "bootstrap/dist/js/bootstrap.bundle.min.js";
+// Os fluxos que usam modais importam a implementação junto da própria rota.
+if (new URLSearchParams(window.location.search).get("diagnostico") === "1") {
+  performance.mark("portal:entrada-js");
+}
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <BrowserRouter>

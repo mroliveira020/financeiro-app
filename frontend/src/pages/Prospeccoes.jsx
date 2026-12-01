@@ -621,7 +621,12 @@ export default function Prospeccoes() {
         }
       }
     };
-    const timer = window.setTimeout(carregarCapturados, mobileAccess || primeiraRequisicaoLista.current ? 0 : 250);
+    let timer;
+    if (mobileAccess || primeiraRequisicaoLista.current) {
+      carregarCapturados();
+    } else {
+      timer = window.setTimeout(carregarCapturados, 250);
+    }
     return () => {
       active = false;
       controller.abort();
@@ -639,8 +644,17 @@ export default function Prospeccoes() {
         const fim = performance.now();
         const recurso = performance.getEntriesByType("resource").findLast(({ name }) =>
           name.includes("/prospeccoes/capturados?") && name.includes("diagnostico=1"));
+        const navegacao = performance.getEntriesByType("navigation")[0];
+        const entradaJs = performance.getEntriesByName("portal:entrada-js", "mark")[0]?.startTime;
+        const jsPrincipal = document.querySelector('script[type="module"][src]')?.src;
+        const jsRecursos = jsPrincipal ? performance.getEntriesByName(jsPrincipal, "resource")[0] : null;
         console.info("FUNIL-05", JSON.stringify({
           inicioMs: Math.round(inicio),
+          htmlTtfbMs: navegacao ? Math.round(navegacao.responseStart) : null,
+          htmlFimMs: navegacao ? Math.round(navegacao.responseEnd) : null,
+          jsPrincipalFimMs: jsRecursos ? Math.round(jsRecursos.responseEnd) : null,
+          entradaJsMs: entradaJs == null ? null : Math.round(entradaJs),
+          reactAteApiMs: entradaJs == null ? null : Math.round(inicio - entradaJs),
           httpMs: recurso ? Math.round(recurso.duration) : null,
           ttfbMs: recurso?.requestStart ? Math.round(recurso.responseStart - recurso.requestStart) : null,
           downloadMs: recurso?.responseStart ? Math.round(recurso.responseEnd - recurso.responseStart) : null,
