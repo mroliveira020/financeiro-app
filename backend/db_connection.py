@@ -53,7 +53,7 @@ def _init_pool():
                 "port": os.getenv("DB_PORT", "5432"),
             }
 
-            _POOL = pool.SimpleConnectionPool(min_conn, max_conn, **conn_params)
+            _POOL = pool.ThreadedConnectionPool(min_conn, max_conn, **conn_params)
     return _POOL
 
 

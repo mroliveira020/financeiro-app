@@ -544,7 +544,7 @@ export default function Prospeccoes() {
   }, []);
 
   useEffect(() => {
-    if (!carregarApoioProspec) return;
+    if (!mobileAccess) return;
     const carregarSelecionados = async () => {
       setLoadingSel(true);
       setErroSel("");
@@ -559,7 +559,7 @@ export default function Prospeccoes() {
       }
     };
     carregarSelecionados();
-  }, [includeInactiveSelecionados, carregarApoioProspec]);
+  }, [includeInactiveSelecionados, mobileAccess]);
 
   useEffect(() => {
     let active = true;
@@ -668,15 +668,17 @@ export default function Prospeccoes() {
   }, [carregarApoioProspec]);
 
   useEffect(() => {
-    if (!carregarApoioProspec) return;
     if (!includeInactiveSelecionados) {
       setResponsaveisDisponiveis([]);
       return;
     }
+    if (!responsaveisItem) return;
+    let ativo = true;
     fetchResponsaveisDisponiveis()
-      .then((data) => setResponsaveisDisponiveis(data || []))
-      .catch(() => setResponsaveisDisponiveis([]));
-  }, [includeInactiveSelecionados, carregarApoioProspec]);
+      .then((data) => { if (ativo) setResponsaveisDisponiveis(data || []); })
+      .catch(() => { if (ativo) setResponsaveisDisponiveis([]); });
+    return () => { ativo = false; };
+  }, [includeInactiveSelecionados, responsaveisItem]);
 
   useEffect(() => {
     if (!mobileAccess || !canAccessFinance) return undefined;
