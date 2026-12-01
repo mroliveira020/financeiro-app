@@ -61,3 +61,11 @@ Aplicar `docs/sql_prospeccoes_capturas_revisao.sql` antes de publicar o backend.
 Regressões SQL: executar `backend/tests/prospeccoes_regras.sql` após a migração, dentro de `BEGIN`/`ROLLBACK`; não manter os registros fictícios. O arquivo testa vínculo preço/data, empate, vencimento, data ausente, venda direta, revisão por preço/idade e integridade/abrangência das capturas. Testes Python e Vitest cobrem mapeamento e interface com integrações mockadas.
 
 O backlog e a adaptação do capturador são acompanhados exclusivamente em `agent_tasks`, conforme `docs/AGENTE_SITE.md`.
+
+## Lista de Prospecção
+
+O GET de `/prospeccoes/capturados` conta e pagina o mesmo recorte dentro de uma consulta. A primeira etapa resolve os filtros e a ordenação. O contexto completo e as fotos são carregados só para os imóveis da página. O filtro de revisão usa o contexto completo para identificar candidatos antes da paginação.
+
+Com `avaliados=sim&presenca=presentes`, `avaliados_ocultos` conta os avaliados ausentes que também satisfazem os demais filtros. Na interface, o atalho muda a presença para ausentes e volta à primeira página, preservando os demais filtros.
+
+Para imóveis ausentes, `ultimo_visto_em` usa a conclusão da captura completa mais recente em que o código consta na listagem da mesma fonte e UF. Se esse histórico não existir, usa o registro de coleta mais recente com disponibilidade confirmada na mesma fonte e UF. O campo fica nulo quando não há registro de presença.

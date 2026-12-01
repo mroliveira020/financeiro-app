@@ -62,6 +62,7 @@ export const mapContextoOferta = (row) => ({
   dataRecomendada: row.data_recomendada,
   presenteUltimaCaptura: row.presente_ultima_captura,
   capturaConcluidaEm: row.captura_concluida_em,
+  ultimoVistoEm: row.ultimo_visto_em,
   precisaRevisao: Boolean(row.precisa_revisao),
   motivosRevisao: row.motivos_revisao || [],
 });
@@ -97,6 +98,7 @@ export async function fetchCapturados({
   avaliados,
   oportunidade,
   buscaCampo,
+  signal,
 } = {}) {
   const { data } = await api.get("/prospeccoes/capturados", {
     params: {
@@ -123,6 +125,7 @@ export async function fetchCapturados({
       oportunidade: oportunidade ? "1" : undefined,
     },
     paramsSerializer: { serialize: serializeParams },
+    signal,
   });
   const rows = data?.data || [];
   const total = data?.total ?? rows.length;
@@ -175,7 +178,7 @@ export async function fetchCapturados({
       avaliacaoAutomatica: row.avaliacao || null,
     };
   });
-  return { data: formatted, total, page: currentPage, pageSize: currentPageSize };
+  return { data: formatted, total, page: currentPage, pageSize: currentPageSize, avaliadosOcultos: data?.avaliados_ocultos ?? 0 };
 }
 
 export async function fetchSelecionados({ status, uf, userId, incluirInativos } = {}) {

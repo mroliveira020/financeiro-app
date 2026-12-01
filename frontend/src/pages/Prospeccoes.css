@@ -3709,3 +3709,15 @@
   .prospect-financial-inline .prospects-btn { border-radius: 5px; min-height: 32px; padding: 7px 11px; font-size: 13px; }
   .prospect-financial-inline .prospects-modal__footer { padding: 16px 0 0; }
 }
+
+.prospects-captura-ausencia {
+  align-self: start;
+  display: inline-block;
+  width: fit-content;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #fff4d9;
+  color: #68430c;
+  font-size: 12px;
+  font-weight: 600;
+}

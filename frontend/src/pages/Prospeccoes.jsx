@@ -437,8 +437,12 @@ export default function Prospeccoes() {
   const [capturados, setCapturados] = useState([]);
   const resumosTarefas = useResumoTarefas(capturados.map((item) => item.codigo));
   const [capturadosTotal, setCapturadosTotal] = useState(0);
+  const [avaliadosOcultos, setAvaliadosOcultos] = useState(0);
   const [loadingSel, setLoadingSel] = useState(false);
-  const [loadingCap, setLoadingCap] = useState(false);
+  const [loadingCap, setLoadingCap] = useState(true);
+  const [primeiraListaCarregada, setPrimeiraListaCarregada] = useState(false);
+  const primeiraRequisicaoLista = useRef(true);
+  const carregarApoioProspec = primeiraListaCarregada || mobileAccess;
   const [erroSel, setErroSel] = useState("");
   const [erroCap, setErroCap] = useState("");
   const [includeLoadingIds, setIncludeLoadingIds] = useState(new Set());
@@ -539,6 +543,7 @@ export default function Prospeccoes() {
   }, []);
 
   useEffect(() => {
+    if (!carregarApoioProspec) return;
     const carregarSelecionados = async () => {
       setLoadingSel(true);
       setErroSel("");
@@ -553,13 +558,15 @@ export default function Prospeccoes() {
       }
     };
     carregarSelecionados();
-  }, [includeInactiveSelecionados]);
+  }, [includeInactiveSelecionados, carregarApoioProspec]);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    setLoadingCap(true);
+    setErroCap("");
     const carregarCapturados = async () => {
-      setLoadingCap(true);
-      setErroCap("");
+      primeiraRequisicaoLista.current = false;
       try {
         const resp = await fetchCapturados({
           page,
@@ -582,10 +589,12 @@ export default function Prospeccoes() {
           lanceMax: mobileAccess || query.lance_max === "" ? undefined : Number(query.lance_max),
           avaliados: mobileAccess ? undefined : query.avaliados,
           oportunidade: !mobileAccess,
+          signal: controller.signal,
         });
         if (!active) return;
         setCapturados(resp.data || []);
         setCapturadosTotal(resp.total || 0);
+        setAvaliadosOcultos(resp.avaliadosOcultos || 0);
         const ultimaPagina = Math.max(1, Math.ceil((resp.total || 0) / pageSize));
         const paginaDisponivel = Math.min(resp.page || page, ultimaPagina);
         if (paginaDisponivel !== page) {
@@ -597,21 +606,31 @@ export default function Prospeccoes() {
         setErroCap(message);
         setCapturados([]);
         setCapturadosTotal(0);
+        setAvaliadosOcultos(0);
       } finally {
-        if (active) setLoadingCap(false);
+        if (active) {
+          setLoadingCap(false);
+          setPrimeiraListaCarregada(true);
+        }
       }
     };
-    const timer = window.setTimeout(carregarCapturados, mobileAccess ? 0 : 250);
-    return () => { active = false; window.clearTimeout(timer); };
+    const timer = window.setTimeout(carregarCapturados, mobileAccess || primeiraRequisicaoLista.current ? 0 : 250);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [setPage, page, pageSize, filtroFonteCap, filtroUfCap, filtroCidadesCap, filtroModalidadeCap, filtroFinanciaCap, sortBy, sortDir, scoreMinCap, roiMinCap, somenteComAvaliacaoCap, presencaCap, somenteRevisaoCap, mobileAccess, query.busca, query.busca_campo, query.lance_min, query.lance_max, query.avaliados]);
 
   useEffect(() => {
+    if (!carregarApoioProspec) return;
     fetchProspecMeta()
       .then((resp) => setMeta(resp))
       .catch(() => setMeta({ ufs: [], fontes: [], modalidades: [], financia: [], cidades_por_uf: {} }));
-  }, []);
+  }, [carregarApoioProspec]);
 
   useEffect(() => {
+    if (!carregarApoioProspec) return;
     if (user?.role !== "admin") {
       setResponsaveisDisponiveis([]);
       return;
@@ -619,7 +638,7 @@ export default function Prospeccoes() {
     fetchResponsaveisDisponiveis()
       .then((data) => setResponsaveisDisponiveis(data || []))
       .catch(() => setResponsaveisDisponiveis([]));
-  }, [user]);
+  }, [user, carregarApoioProspec]);
 
   useEffect(() => {
     if (!mobileAccess || !canAccessFinance) return undefined;
@@ -2098,6 +2117,7 @@ export default function Prospeccoes() {
           taskCounts={resumosTarefas}
           dados={capturados}
           total={capturadosTotal}
+          avaliadosOcultos={avaliadosOcultos}
           loading={loadingCap}
           erro={erroCap}
           query={query}

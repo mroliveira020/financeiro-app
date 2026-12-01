@@ -196,6 +196,24 @@ describe("Prospecção desktop integrada", () => {
     );
   });
 
+  it("mostra avaliados ausentes em um clique e informa a última presença no card", async () => {
+    fetchCapturados.mockImplementation(async ({ presenca }) => presenca === "ausentes"
+      ? {
+        data: [{ ...imoveis[0], presenteUltimaCaptura: false, ultimoVistoEm: "2026-11-29T12:00:00-03:00" }],
+        total: 1,
+      }
+      : { data: [], total: 0, avaliadosOcultos: 19 });
+    mount("?avaliados=sim");
+    expect(await screen.findByText(/19 imóveis avaliados ocultos/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar avaliados ausentes" }));
+    const card = await screen.findByRole("button", { name: "Abrir imóvel A" });
+    expect(card).toHaveTextContent("Fora da última captura");
+    expect(card).toHaveTextContent("Visto pela última vez em 29/11/2026");
+    expect(fetchCapturados).toHaveBeenLastCalledWith(expect.objectContaining({
+      presenca: "ausentes", avaliados: "sim", page: 1,
+    }));
+  });
+
   it("mantém a pesquisa e evita duplicar a aba do mesmo imóvel", async () => {
     mount("?busca=Barra&lance_max=480000");
     fireEvent.click(

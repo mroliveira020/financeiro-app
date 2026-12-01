@@ -2,6 +2,7 @@ import { useState } from "react";
 import ProspeccaoSearch from "./ProspeccaoSearch";
 import {
   ProspectPhoto,
+  AusenciaCaptura,
   MapPinIcon,
   ArrowUpRightIcon,
   SparklesIcon,
@@ -155,6 +156,7 @@ function PropertyCard({ item, onOpen, onRequest, canAnalyze, getMapsUrl, taskCou
               {item.fonte ? ` · ${sourceLabel(item.fonte)}` : ""}
             </span>
           </span>
+          <AusenciaCaptura item={item} />
           <span className={styles.opportunity}>
             <strong>{currency(price)}</strong>
             <span> · {auctionDate(item.melhorData)}</span>
@@ -241,6 +243,7 @@ function PropertyCard({ item, onOpen, onRequest, canAnalyze, getMapsUrl, taskCou
 export default function ProspeccoesDesktop({
   dados,
   total,
+  avaliadosOcultos = 0,
   loading,
   erro,
   query,
@@ -617,6 +620,18 @@ export default function ProspeccoesDesktop({
             Não foi possível carregar os imóveis. {erro}
           </p>
         ) : null}
+        {!loading && !erro && query.avaliados === "sim" && query.presenca === "presentes" && avaliadosOcultos > 0 && (
+          <div className={styles.hiddenEvaluations}>
+            <span role="status">
+              {avaliadosOcultos === 1
+                ? "1 imóvel avaliado oculto por ausência na última captura."
+                : `${avaliadosOcultos} imóveis avaliados ocultos por ausência na última captura.`}
+            </span>
+            <button type="button" onClick={() => changeFilter("presenca", "ausentes")}>
+              Mostrar avaliados ausentes
+            </button>
+          </div>
+        )}
         {loading ? (
           <p className={styles.empty} role="status">
             Carregando imóveis…

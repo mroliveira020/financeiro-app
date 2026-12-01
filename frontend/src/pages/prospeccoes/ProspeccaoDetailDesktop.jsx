@@ -5,6 +5,7 @@ import {
   TextoEstruturado,
   DetalhesTexto,
   OfertaAvisos,
+  AusenciaCaptura,
   MapPinIcon,
   ArrowUpRightIcon,
 } from "./ProspeccoesShared";
@@ -301,6 +302,10 @@ export default function ProspeccaoDetailDesktop({
             <span>{item.tipoImovel || "Imóvel"}</span>
             <span>Código {item.codigo}</span>
             {source ? <span>{source}</span> : null}
+            <AusenciaCaptura item={{
+              presenteUltimaCaptura: financialMeta?.contexto_oferta?.presente_ultima_captura ?? item.presenteUltimaCaptura,
+              ultimoVistoEm: financialMeta?.contexto_oferta?.ultimo_visto_em ?? item.ultimoVistoEm,
+            }} />
           </div>
         </div>
         <div className={styles.opportunity}>
@@ -412,7 +417,7 @@ export default function ProspeccaoDetailDesktop({
                     ...(process ? [["Processo", process]] : []),
                   ]}
                 />
-                <OfertaAvisos item={item} />
+                <OfertaAvisos item={item} exibirSelo={false} />
                 <DetalhesTexto
                   texto={item.descricao}
                   className={styles.description}

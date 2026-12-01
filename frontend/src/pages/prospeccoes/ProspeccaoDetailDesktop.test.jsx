@@ -116,6 +116,17 @@ describe("Ficha desktop do imóvel", () => {
     expect(props.onClose).toHaveBeenCalledOnce();
   });
 
+  it("mantém o selo de imóvel ausente ao abrir a aba Avaliação IA", () => {
+    const props = fixture({ tab: "ia" });
+    render(<AvaliacaoDetalhadaModal {...props} item={{
+      ...props.item,
+      presenteUltimaCaptura: false,
+      ultimoVistoEm: "2026-11-29T12:00:00-03:00",
+    }} />);
+    expect(screen.getByText("Fora da última captura")).toBeVisible();
+    expect(screen.getByText("29/11/2026")).toHaveAttribute("datetime", "2026-11-29T12:00:00-03:00");
+  });
+
   it("permite percorrer as seções pelo teclado", () => {
     const props = fixture();
     render(<AvaliacaoDetalhadaModal {...props} />);

@@ -544,3 +544,23 @@
   padding: 12px;
 }
 .taskCount { font-size: 11px; color: #53617a; }
+
+.hiddenEvaluations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #ecd295;
+  border-radius: 6px;
+  background: #fff7e6;
+  color: #68430c;
+}
+
+.hiddenEvaluations button {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-weight: 600;
+  color: inherit;
+}

@@ -366,6 +366,7 @@ def get_prospeccoes_capturados():
     return jsonify({
         "data": result["data"],
         "total": result["total"],
+        "avaliados_ocultos": result.get("avaliados_ocultos", 0),
         "page": page,
         "page_size": page_size,
     })

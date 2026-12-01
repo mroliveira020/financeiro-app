@@ -1471,6 +1471,7 @@ def _garantir_tabela_prospeccao_analise():
         conn.close()
 
 
+@lru_cache(maxsize=1)
 def _garantir_tabela_ai_analise():
     conn, cur = conectar()
     try:
@@ -3339,6 +3340,26 @@ def _build_prefill_analise_motor2(imovel, avaliacao):
     return inputs
 
 
+def _ultimo_visto_sql(alias):
+    # O snapshot pode avançar com uma cópia indisponível. A data vem da presença registrada.
+    return f"""
+        CASE WHEN {alias}.presente_ultima_captura IS FALSE THEN COALESCE(
+            (SELECT c.concluida_em
+             FROM prospeccao_capturas c
+             JOIN prospeccao_captura_itens i
+               ON i.captura_id = c.id AND i.numero_bem = {alias}.numero_bem
+             WHERE c.fonte = {alias}.fonte AND c.uf = TRIM({alias}.uf)
+               AND c.completa AND c.status = 'concluida'
+             ORDER BY c.concluida_em DESC, c.iniciada_em DESC, c.id DESC
+             LIMIT 1),
+            (SELECT h.coletado_em FROM imoveis_prospeccao h
+             WHERE h.numero_bem = {alias}.numero_bem AND h.fonte = {alias}.fonte
+               AND TRIM(h.uf) = TRIM({alias}.uf) AND h.disponivel IS TRUE
+             ORDER BY h.coletado_em DESC LIMIT 1)
+        ) END
+    """
+
+
 def _contexto_oferta_resposta(row):
     contexto = row.get("contexto_oferta") or {}
     motivos = row.get("motivos_revisao") or []
@@ -3348,6 +3369,7 @@ def _contexto_oferta_resposta(row):
         "data_recomendada": contexto.get("data_recomendada"),
         "presente_ultima_captura": contexto.get("presente_ultima_captura"),
         "captura_concluida_em": contexto.get("captura_concluida_em"),
+        "ultimo_visto_em": _iso_or_none(row.get("ultimo_visto_em")),
         "precisa_revisao": bool(motivos),
         "motivos_revisao": motivos,
     }
@@ -3435,13 +3457,75 @@ def listar_prospeccoes_capturados(
         raise ValueError("Filtro de presença inválido")
     _garantir_tabela_ai_analise()
     conn, cur = conectar()
+    if somente_revisao:
+        fonte_base = """
+            FROM vw_prospeccoes_contexto p
+        """
+        presenca_sql = "p.presente_ultima_captura"
+        motivos_sql = f"prospeccao_motivos_revisao(to_jsonb(p), {PROSPECCAO_AVALIACAO_VALIDADE_DIAS})"
+        recomendacao = "p"
+    else:
+        fonte_base = """
+            FROM vw_imoveis_prospeccao_latest p
+            LEFT JOIN capturas_recentes c ON c.fonte = p.fonte AND c.uf = TRIM(p.uf)
+            LEFT JOIN prospeccao_captura_itens i ON i.captura_id = c.id AND i.numero_bem = p.numero_bem
+        """
+        presenca_sql = "CASE WHEN c.id IS NULL THEN NULL ELSE i.numero_bem IS NOT NULL END"
+        motivos_sql = "NULL::text[]"
+        recomendacao = "recomendada"
+        if not oportunidade and order_by in {"valor", "valor_minimo", "ultima_disputa"}:
+            fonte_base += """
+                LEFT JOIN LATERAL prospeccao_melhor_etapa(to_jsonb(p))
+                    AS recomendada(etapa, lance_recomendado, data_recomendada) ON TRUE
+            """
+        else:
+            recomendacao = None
+
+    lance_recomendado_sql = f"{recomendacao}.lance_recomendado" if recomendacao else "NULL::numeric"
+    data_recomendada_sql = f"{recomendacao}.data_recomendada" if recomendacao else "NULL::timestamptz"
     base_cte = f"""
-        WITH base AS (
+        WITH capturas_recentes AS (
+            SELECT DISTINCT ON (fonte, uf) id, fonte, uf
+            FROM prospeccao_capturas
+            WHERE completa AND status = 'concluida'
+            ORDER BY fonte, uf, concluida_em DESC, iniciada_em DESC, id DESC
+        ), base AS (
+            SELECT
+                p.numero_bem, p.coletado_em, p.tipo_venda, p.tipo_imovel, p.uf,
+                p.cidade, p.bairro, p.detalhes, p.fonte, p.disponivel, p.financia,
+                {presenca_sql} AS presente_ultima_captura,
+                {motivos_sql} AS motivos_revisao,
+                {lance_recomendado_sql} AS valor_minimo,
+                {data_recomendada_sql} AS ultima_disputa,
+                av.numero_bem AS avaliacao_numero_bem,
+                av.score_total, av.retorno_pct,
+                (av.numero_bem IS NOT NULL OR NULLIF(BTRIM(ai_a.analise_texto), '') IS NOT NULL
+                    OR NULLIF(BTRIM(ai_a.matricula_texto), '') IS NOT NULL
+                    OR jsonb_path_exists(COALESCE(ai_a.historico_chat, '[]'::jsonb),
+                        '$[*] ? (@.role == "assistant" && @.content != "")')) AS avaliado,
+                melhor.valor AS melhor_lance,
+                melhor.data AS melhor_data
+            {fonte_base}
+            LEFT JOIN avaliacoes av ON av.numero_bem = p.numero_bem
+            LEFT JOIN imoveis_selecionados_ai_analise ai_a ON ai_a.numero_bem = p.numero_bem
+            LEFT JOIN LATERAL (
+                SELECT valor, data FROM (VALUES
+                    (p.valor_leilao_1, p.data_leilao_1),
+                    (p.valor_leilao_2, p.data_leilao_2),
+                    (p.valor_venda, COALESCE(p.data_licitacao_aberta, p.data_hora_encerramento))
+                ) etapas(valor, data)
+                WHERE valor > 0
+                ORDER BY valor, data NULLS LAST LIMIT 1
+            ) melhor ON TRUE
+        )
+    """
+    detalhes_sql = f"""
             SELECT
                 p.numero_bem,
                 p.presente_ultima_captura,
-                to_jsonb(ctx) AS contexto_oferta,
-                prospeccao_motivos_revisao(to_jsonb(ctx), {PROSPECCAO_AVALIACAO_VALIDADE_DIAS}) AS motivos_revisao,
+                {_ultimo_visto_sql("p")} AS ultimo_visto_em,
+                to_jsonb(p) AS contexto_oferta,
+                prospeccao_motivos_revisao(to_jsonb(p), {PROSPECCAO_AVALIACAO_VALIDADE_DIAS}) AS motivos_revisao,
                 p.coletado_em,
                 p.tipo_venda,
                 p.tipo_imovel,
@@ -3508,29 +3592,23 @@ def listar_prospeccoes_capturados(
                 a.ganho_capital_percentual,
                 a.ganho_capital_valor,
                 ai_a.numero_bem AS ai_analise_numero_bem,
-                (av.numero_bem IS NOT NULL OR NULLIF(BTRIM(ai_a.analise_texto), '') IS NOT NULL
-                    OR NULLIF(BTRIM(ai_a.matricula_texto), '') IS NOT NULL
-                    OR jsonb_path_exists(COALESCE(ai_a.historico_chat, '[]'::jsonb),
-                        '$[*] ? (@.role == "assistant" && @.content != "")')) AS avaliado,
+                pagina.avaliado,
                 EXISTS (SELECT 1 FROM ia_jobs j WHERE j.numero_bem = p.numero_bem
                     AND j.status IN ('pending', 'processing')
                     AND COALESCE(j.updated_at, j.created_at) >= now() - interval '20 minutes') AS analise_solicitada,
-                melhor.valor AS melhor_lance,
-                melhor.data AS melhor_data,
+                pagina.melhor_lance,
+                pagina.melhor_data,
                 to_jsonb(p) AS raw_payload,
-                ctx.lance_recomendado AS valor_minimo,
-                ctx.data_recomendada AS ultima_disputa
-            FROM vw_prospeccoes_contexto p
-            CROSS JOIN LATERAL (SELECT p.*) ctx
-            LEFT JOIN LATERAL (
-                SELECT valor, data FROM (VALUES
-                    (p.valor_leilao_1, p.data_leilao_1),
-                    (p.valor_leilao_2, p.data_leilao_2),
-                    (p.valor_venda, COALESCE(p.data_licitacao_aberta, p.data_hora_encerramento))
-                ) etapas(valor, data)
-                WHERE valor > 0
-                ORDER BY valor, data NULLS LAST LIMIT 1
-            ) melhor ON TRUE
+                p.lance_recomendado AS valor_minimo,
+                p.data_recomendada AS ultima_disputa,
+                pagina.posicao
+            FROM pagina
+            CROSS JOIN LATERAL (
+                SELECT contexto.* FROM vw_prospeccoes_contexto contexto
+                WHERE contexto.numero_bem = pagina.numero_bem
+                -- Mantém a consulta de contexto parametrizada por imóvel da página.
+                OFFSET 0
+            ) p
             LEFT JOIN LATERAL (
                 SELECT
                     (array_agg(f.url ORDER BY COALESCE(f.ordem, 999999), f.url))[1] AS foto_url,
@@ -3544,16 +3622,10 @@ def listar_prospeccoes_capturados(
                 ON a.numero_bem = p.numero_bem
             LEFT JOIN imoveis_selecionados_ai_analise ai_a
                 ON ai_a.numero_bem = p.numero_bem
-        )
     """
     conditions = []
     params = []
 
-    if presenca == "presentes":
-        # Sem captura completa: preservar resultados legados e sinalizar desconhecido.
-        conditions.append("presente_ultima_captura IS DISTINCT FROM FALSE")
-    elif presenca == "ausentes":
-        conditions.append("presente_ultima_captura = FALSE")
     if somente_revisao:
         conditions.append("cardinality(motivos_revisao) > 0")
 
@@ -3625,9 +3697,14 @@ def listar_prospeccoes_capturados(
         conditions.append("avaliado = %s")
         params.append(avaliados)
 
-    where_clause = ""
-    if conditions:
-        where_clause = " WHERE " + " AND ".join(conditions)
+    # A contagem de ausentes usa os mesmos filtros antes de aplicar a presença.
+    filtro_presenca = {
+        "presentes": "presente_ultima_captura IS DISTINCT FROM FALSE",
+        "ausentes": "presente_ultima_captura IS FALSE",
+    }.get(presenca)
+    filtros_lista = [*conditions, filtro_presenca] if filtro_presenca else conditions
+    where_clause = " WHERE " + " AND ".join(filtros_lista) if filtros_lista else ""
+    contar_avaliados_ocultos = avaliados is True and presenca == "presentes"
 
     order_map = {
         "codigo": "numero_bem",
@@ -3646,19 +3723,39 @@ def listar_prospeccoes_capturados(
         order_col = "melhor_data" if order_by == "ultima_disputa" else "melhor_lance"
     direction = "ASC" if (order_dir or "").lower() == "asc" else "DESC"
 
-    count_query = f"""{base_cte} SELECT COUNT(*) FROM base {where_clause}"""
-    cur.execute(count_query, params)
-    total = cur.fetchone()[0]
-
-    data_query = (
-        f"""{base_cte} SELECT * FROM base{where_clause} """
-        f"""ORDER BY {order_col} {direction} NULLS LAST, numero_bem LIMIT %s OFFSET %s"""
+    filtros_base = " WHERE " + " AND ".join(conditions) if contar_avaliados_ocultos else where_clause
+    filtro_pagina = f"WHERE {filtro_presenca}" if contar_avaliados_ocultos else ""
+    colunas_contagem = (
+        "COUNT(*) FILTER (WHERE presente_ultima_captura IS DISTINCT FROM FALSE), "
+        "COUNT(*) FILTER (WHERE presente_ultima_captura IS FALSE)"
+        if contar_avaliados_ocultos else "COUNT(*), 0"
     )
-    query_params = params + [limit, offset]
-
-    cur.execute(data_query, query_params)
-    rows = cur.fetchall()
-    conn.close()
+    # Contagem e página passam pelo mesmo recorte e pelo mesmo snapshot.
+    query = f"""
+        {base_cte}, filtrados AS MATERIALIZED (
+            SELECT numero_bem, avaliado, melhor_lance, melhor_data, presente_ultima_captura,
+                   {order_col} AS chave_ordenacao
+            FROM base {filtros_base}
+        ), contagem(total, avaliados_ocultos) AS (
+            SELECT {colunas_contagem} FROM filtrados
+        ), pagina AS MATERIALIZED (
+            SELECT numero_bem, avaliado, melhor_lance, melhor_data,
+                   row_number() OVER (ORDER BY chave_ordenacao {direction} NULLS LAST, numero_bem) AS posicao
+            FROM filtrados {filtro_pagina}
+            ORDER BY chave_ordenacao {direction} NULLS LAST, numero_bem LIMIT %s OFFSET %s
+        ), detalhes AS ({detalhes_sql})
+        SELECT contagem.*, detalhes.*
+        FROM contagem LEFT JOIN detalhes ON TRUE
+        ORDER BY detalhes.posicao
+    """
+    try:
+        cur.execute(query, params + [limit, offset])
+        linhas = cur.fetchall()
+    finally:
+        conn.close()
+    total = linhas[0]["total"]
+    ocultos = linhas[0]["avaliados_ocultos"]
+    rows = [row for row in linhas if row["numero_bem"] is not None]
 
     result = []
     for row in rows:
@@ -3738,7 +3835,7 @@ def listar_prospeccoes_capturados(
             "lucro_esperado_valor": calculos_analise["lucro_esperado_valor"] if calculos_analise else None,
             "capital_investido_estimado": calculos_analise["capital_investido_estimado"] if calculos_analise else None,
         })
-    return {"total": total, "data": result}
+    return {"total": total, "avaliados_ocultos": ocultos, "data": result}
 
 
 def listar_prospeccoes_selecionados(
@@ -3759,6 +3856,7 @@ def listar_prospeccoes_selecionados(
         SELECT
             s.numero_bem,
             to_jsonb(ctx) AS contexto_oferta,
+            {_ultimo_visto_sql("ctx")} AS ultimo_visto_em,
             prospeccao_motivos_revisao(to_jsonb(ctx), {PROSPECCAO_AVALIACAO_VALIDADE_DIAS}) AS motivos_revisao,
             s.status,
             s.valor_maximo,
@@ -5060,7 +5158,7 @@ def obter_analise_prospeccao_selecionado(numero_bem):
     conn, cur = conectar()
     try:
         cur.execute(
-            """
+            f"""
             SELECT
                 s.numero_bem,
                 s.valor_maximo,
@@ -5104,6 +5202,7 @@ def obter_analise_prospeccao_selecionado(numero_bem):
                 v.financia,
                 ctx.lance_recomendado,
                 to_jsonb(ctx) AS contexto_oferta,
+                {_ultimo_visto_sql("ctx")} AS ultimo_visto_em,
                 prospeccao_motivos_revisao(to_jsonb(ctx), %s) AS motivos_revisao,
                 av.numero_bem AS avaliacao_numero_bem,
                 av.preco_m2_regiao,
@@ -5157,7 +5256,7 @@ def obter_analise_prospeccao_capturado(numero_bem):
     conn, cur = conectar()
     try:
         cur.execute(
-            """
+            f"""
             SELECT
                 v.numero_bem,
                 NULL::NUMERIC AS valor_maximo,
@@ -5200,6 +5299,7 @@ def obter_analise_prospeccao_capturado(numero_bem):
                 v.financia,
                 ctx.lance_recomendado,
                 to_jsonb(ctx) AS contexto_oferta,
+                {_ultimo_visto_sql("ctx")} AS ultimo_visto_em,
                 prospeccao_motivos_revisao(to_jsonb(ctx), %s) AS motivos_revisao,
                 av.numero_bem AS avaliacao_numero_bem,
                 av.preco_m2_regiao,
@@ -5726,38 +5826,50 @@ def excluir_prospeccao_selecionado(numero_bem, inativado_por=None, inativado_por
 
 def listar_prospeccoes_meta():
     conn, cur = conectar()
-    cur.execute("SELECT DISTINCT uf FROM vw_imoveis_prospeccao_latest WHERE uf IS NOT NULL")
-    ufs = sorted({row[0] for row in cur.fetchall() if row[0]})
+    try:
+        cur.execute("""
+            WITH base AS MATERIALIZED (
+                SELECT uf, cidade, fonte, tipo_venda, financia,
+                       GREATEST(valor_leilao_1, valor_leilao_2, valor_venda) AS lance
+                FROM vw_imoveis_prospeccao_latest
+            )
+            SELECT
+                array_agg(DISTINCT uf ORDER BY uf) FILTER (WHERE uf IS NOT NULL AND uf <> '') AS ufs,
+                array_agg(DISTINCT fonte ORDER BY fonte) FILTER (WHERE fonte IS NOT NULL AND fonte <> '') AS fontes,
+                array_agg(DISTINCT tipo_venda ORDER BY tipo_venda)
+                    FILTER (WHERE tipo_venda IS NOT NULL AND tipo_venda <> '') AS modalidades,
+                array_agg(DISTINCT financia) FILTER (WHERE financia IS NOT NULL) AS financia,
+                max(lance) FILTER (WHERE lance > 0) AS lance_maximo
+            FROM base
+        """, ())
+        row = cur.fetchone()
+        cur.execute("""
+            SELECT DISTINCT TRIM(uf), TRIM(cidade)
+            FROM vw_imoveis_prospeccao_latest
+            WHERE NULLIF(TRIM(uf), '') IS NOT NULL AND cidade IS NOT NULL
+        """, ())
+        cidades_por_uf = {}
+        for uf, cidade in cur.fetchall():
+            cidades_por_uf.setdefault(uf, []).append(cidade)
+        cidades_por_uf = {uf: sorted(cidades) for uf, cidades in cidades_por_uf.items()}
+        cur.execute("""
+            SELECT DISTINCT ON (fonte, uf) fonte, uf, concluida_em
+            FROM prospeccao_capturas WHERE completa AND status = 'concluida'
+            ORDER BY fonte, uf, concluida_em DESC, iniciada_em DESC, id DESC
+        """, ())
+        capturas = [{"fonte": r[0], "uf": r[1], "concluida_em": _iso_or_none(r[2])} for r in cur.fetchall()]
+    finally:
+        conn.close()
+    return {
+        "capturas_referencia": capturas,
+        "ufs": sorted(row["ufs"] or []),
+        "fontes": sorted(row["fontes"] or []),
+        "modalidades": sorted(row["modalidades"] or []),
+        "financia": sorted("sim" if valor else "nao" for valor in (row["financia"] or [])),
+        "cidades_por_uf": cidades_por_uf,
+        "lance_maximo": _float_or_none(row["lance_maximo"]),
+    }
 
-    cur.execute("SELECT DISTINCT fonte FROM vw_imoveis_prospeccao_latest WHERE fonte IS NOT NULL")
-    fontes = sorted({row[0] for row in cur.fetchall() if row[0]})
-
-    cur.execute("SELECT DISTINCT tipo_venda FROM vw_imoveis_prospeccao_latest WHERE tipo_venda IS NOT NULL")
-    modalidades = sorted({row[0] for row in cur.fetchall() if row[0]})
-
-    cur.execute("SELECT DISTINCT financia FROM vw_imoveis_prospeccao_latest WHERE financia IS NOT NULL")
-    financia = sorted({ "sim" if row[0] else "nao" for row in cur.fetchall() })
-
-    cur.execute("SELECT uf, cidade FROM vw_imoveis_prospeccao_latest WHERE uf IS NOT NULL AND cidade IS NOT NULL")
-    cidades_por_uf = {}
-    for uf, cidade in cur.fetchall():
-        uf_key = uf.strip()
-        if not uf_key:
-            continue
-        cidades_por_uf.setdefault(uf_key, set()).add(cidade.strip())
-    cidades_por_uf = {uf: sorted(list(cidades)) for uf, cidades in cidades_por_uf.items()}
-
-    cur.execute("""SELECT DISTINCT ON (fonte, uf) fonte, uf, concluida_em
-                   FROM prospeccao_capturas WHERE completa AND status = 'concluida'
-                   ORDER BY fonte, uf, concluida_em DESC, iniciada_em DESC, id DESC""")
-    capturas = [{"fonte": r[0], "uf": r[1], "concluida_em": _iso_or_none(r[2])} for r in cur.fetchall()]
-    cur.execute("""SELECT MAX(valor) FROM vw_imoveis_prospeccao_latest p
-                   CROSS JOIN LATERAL (VALUES (p.valor_leilao_1), (p.valor_leilao_2), (p.valor_venda)) etapas(valor)
-                   WHERE valor > 0""")
-    lance_maximo = cur.fetchone()[0]
-    conn.close()
-    return {"capturas_referencia": capturas, "ufs": ufs, "fontes": fontes, "modalidades": modalidades, "financia": financia, "cidades_por_uf": cidades_por_uf,
-            "lance_maximo": float(lance_maximo) if lance_maximo is not None else None}
 
 def atualizar_inserir_orcamentos(id_imovel, orcamentos):
     conn, cur = conectar()

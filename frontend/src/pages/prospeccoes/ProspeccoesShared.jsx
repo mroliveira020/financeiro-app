@@ -504,9 +504,28 @@ export function CapturaReferencias({ referencias }) {
   </div>;
 }
 
-export function OfertaAvisos({ item }) {
+export function AusenciaCaptura({ item }) {
+  if (item.presenteUltimaCaptura !== false) return null;
+  const ultimaData = item.ultimoVistoEm ? new Date(item.ultimoVistoEm) : null;
+  const temData = ultimaData && !Number.isNaN(ultimaData.getTime());
+  return (
+    <span className="prospects-captura-ausencia">
+      Fora da última captura
+      {temData ? (
+        <span> · Visto pela última vez em <time dateTime={item.ultimoVistoEm}>
+          {ultimaData.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}
+        </time></span>
+      ) : null}
+    </span>
+  );
+}
+
+export function OfertaAvisos({ item, exibirSelo = true }) {
   return <div className="prospects-oferta-avisos">
-    {item.presenteUltimaCaptura === false ? <p>Ausente na última captura completa. Isso não confirma venda do imóvel.</p>
+    {item.presenteUltimaCaptura === false ? <>
+      {exibirSelo ? <AusenciaCaptura item={item} /> : null}
+      <p>Isso não confirma venda do imóvel.</p>
+    </>
       : item.presenteUltimaCaptura == null ? <p>Presença sem captura completa de referência.</p> : null}
     {item.precisaRevisao ? <details>
       <summary>Avaliação precisa de revisão</summary>
