@@ -1475,6 +1475,21 @@ def _garantir_tabela_prospeccao_analise():
 
 @lru_cache(maxsize=1)
 def _garantir_tabela_ai_analise():
+    conn, cur = conectar(autocommit=True)
+    try:
+        cur.execute("""
+            SELECT to_regclass('public.imoveis_selecionados_ai_analise') IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_constraint
+                   WHERE conrelid = to_regclass('public.imoveis_selecionados_ai_analise')
+                     AND conname = 'imoveis_selecionados_ai_analise_numero_bem_fkey'
+               ) AS pronto
+        """)
+        if cur.fetchone()["pronto"]:
+            return
+    finally:
+        conn.close()
+
     conn, cur = conectar()
     try:
         cur.execute(
@@ -3462,7 +3477,7 @@ def listar_prospeccoes_capturados(
     inicio = time.perf_counter()
     _garantir_tabela_ai_analise()
     apos_schema = time.perf_counter()
-    conn, cur = conectar()
+    conn, cur = conectar(autocommit=True)
     apos_conexao = time.perf_counter()
     if somente_revisao:
         fonte_base = """

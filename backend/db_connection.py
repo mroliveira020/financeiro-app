@@ -40,7 +40,11 @@ def _init_pool():
 
     with _POOL_LOCK:
         if _POOL is None:
-            min_conn = int(os.getenv("DB_POOL_MIN", "1"))
+            portal_producao = (
+                os.getenv("APP_ENV") == "production"
+                and os.getenv("ENABLE_SQL_ENDPOINT", "").lower() == "false"
+            )
+            min_conn = int(os.getenv("DB_POOL_MIN", "2" if portal_producao else "1"))
             max_conn = int(os.getenv("DB_POOL_MAX", "5"))
             if max_conn < min_conn:
                 max_conn = min_conn
@@ -57,11 +61,11 @@ def _init_pool():
     return _POOL
 
 
-def conectar():
+def conectar(*, autocommit=False):
     """Obtém conexão (pooling) com cursor DictCursor."""
     pool_obj = _init_pool()
     conn = pool_obj.getconn()
-    conn.autocommit = False
+    conn.autocommit = autocommit
     wrapper = ConnectionWrapper(conn, pool_obj)
     cursor = conn.cursor(cursor_factory=extras.DictCursor)
     return wrapper, cursor
